@@ -54,7 +54,7 @@ def pending_batches(repo: Path, batch_chars: int) -> list[list[dict]]:
         (
             entry
             for path in (repo / "inbox").glob("*/*.jsonl")
-            for entry in map(json.loads, path.open())
+            for entry in map(json.loads, path.read_text().splitlines())
             if entry["id"] not in judged
         ),
         key=lambda entry: entry["ts"],
@@ -134,7 +134,8 @@ def eval_cases(repo: Path, decisions: list[dict], model: str, out: Path) -> tupl
         if related == rules:
             break
         rules = related
-    selected = [case for case in cases if case["kind"] == "control" or rules & set(case["rules"])]
+    selected = [case for case in cases if case["kind"] == "control"
+                or (case.get("qualified") and rules & set(case["rules"]))]
     fresh = set()
     inbox = {entry["id"]: entry for path in (repo / "inbox").glob("*/*.jsonl")
              for entry in map(json.loads, path.read_text().splitlines())}
@@ -278,8 +279,28 @@ def regression_check(repo: Path, before: str, after: str, model: str, samples: i
     return summary
 
 
+def hold_proposals(repo: Path, decisions_before: str, summary: dict) -> None:
+    path = repo / "decisions.jsonl"
+    proposed = path.read_text()
+    if not proposed.startswith(decisions_before):
+        raise ValueError("Judge rewrote earlier decisions instead of appending")
+    entries = [json.loads(line) for line in proposed[len(decisions_before):].splitlines()]
+    problems = []
+    if summary["regressions"]:
+        problems.append("behavior regressed")
+    if summary["unproven"]:
+        problems.append("improvement was not demonstrated")
+    for entry in entries:
+        if entry["action"] in {"add", "revise", "merge"}:
+            entry["evaluation"] = {"outcome": "held", "proposed_action": entry["action"], "run": summary["out"]}
+            entry["action"] = "watch"
+            entry["reason"] = f"Regression check held this proposal: {', '.join(problems)}. {entry['reason']}"
+    path.write_text(decisions_before + "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries))
+
+
 def judge(repo: Path, agent_things: Path, batch: list[dict], model: str, samples: int = 3) -> None:
     before = (agent_things / AGENTS_MD).read_text()
+    decisions_before = (repo / "decisions.jsonl").read_text()
     catalog = repo / "state" / "eval-cases.jsonl"
     saved_cases = catalog.read_text() if catalog.exists() else None
 
@@ -327,6 +348,10 @@ def judge(repo: Path, agent_things: Path, batch: list[dict], model: str, samples
             discard_proposal()
             sys.exit(f"Judge changed unexpected files: {sorted(unexpected)}")
 
+        if not (repo / "decisions.jsonl").read_text().startswith(decisions_before):
+            discard_proposal()
+            sys.exit("Judge rewrote earlier decisions instead of appending; discarded the proposal.")
+
         too_long = length_problems(agent_things / AGENTS_MD)
         if too_long:
             discard_proposal()
@@ -339,15 +364,18 @@ def judge(repo: Path, agent_things: Path, batch: list[dict], model: str, samples
             finally:
                 if summary is None or not summary["accepted"]:
                     git(agent_things, "restore", "--", AGENTS_MD)
+                if summary is None:
                     git(repo, "restore", "--", "decisions.jsonl")
             if not summary["accepted"]:
-                sys.exit(f"Regression check refused the change; replies remain pending. See {summary['out']}")
-            message = message_path.read_text() if message_path.exists() else "AGENTS.md: Update from taste review\n"
-            subprocess.run(
-                ["git", "-C", str(agent_things), "commit", "--quiet", "-F", "-", "--", AGENTS_MD],
-                input=message, text=True, check=True,
-            )
-            push(agent_things, rebase=False)
+                hold_proposals(repo, decisions_before, summary)
+                print(f"Held the rule changes; recorded watch decisions. See {summary['out']}", flush=True)
+            else:
+                message = message_path.read_text() if message_path.exists() else "AGENTS.md: Update from taste review\n"
+                subprocess.run(
+                    ["git", "-C", str(agent_things), "commit", "--quiet", "-F", "-", "--", AGENTS_MD],
+                    input=message, text=True, check=True,
+                )
+                push(agent_things, rebase=False)
 
     with (repo / "state" / "judged.txt").open("a") as judged:
         judged.write("".join(entry["id"] + "\n" for entry in batch))

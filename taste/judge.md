@@ -24,6 +24,7 @@ The task message gives the path of each input.
    - "merge": two rules say nearly the same thing. Combine them into one. Keep unrelated rules separate.
    - "watch": the principle is general, but the evidence comes from fewer than 3 projects.
    - "skip": the correction is specific to one project or one situation.
+   A watch decision with `evaluation.outcome` set to `held` means the regression check declined the proposal. Keep it on watch unless the current batch adds a relevant correction absent from its evidence. Do not resubmit it using only the same evidence or ask the user to repair its cases.
 7. Edit AGENTS.md:
    - Write each rule as one sentence that states one idea. Use plain language, the imperative mood, and positive words instead of negative ones.
    - Keep each line and the whole file within the word limits in the task message. The script rejects changes that exceed them.

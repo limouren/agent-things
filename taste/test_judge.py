@@ -53,7 +53,9 @@ class SelectionTests(unittest.TestCase):
             (repo / "inbox/host/month.jsonl").write_text(json.dumps({"id": "reply", "agent": "Bad answer"}) + "\n")
             key = hashlib.sha256(json.dumps(["new", ["reply"]]).encode()).hexdigest()[:16]
             cases = [
-                {"id": "ancestor", "group": "earlier", "kind": "target", "rules": ["ancestor"]},
+                {"id": "ancestor", "group": "earlier", "kind": "target", "rules": ["ancestor"],
+                 "qualified": {"model": "model", "run": "earlier-run"}},
+                {"id": "unproven-ancestor", "group": "unproven", "kind": "target", "rules": ["ancestor"]},
                 {"id": "latest", "group": key, "kind": "target", "rules": ["new"]},
                 {"id": "control", "group": "other", "kind": "control", "rules": ["unrelated"]},
                 {"id": "unrelated", "group": "other", "kind": "target", "rules": ["unrelated"]},
@@ -80,7 +82,7 @@ class ModelReplyTests(unittest.TestCase):
 
 
 class CommitBoundaryTests(unittest.TestCase):
-    def exercise(self, accepted, error=None):
+    def exercise(self, accepted, error=None, unproven=False):
         with tempfile.TemporaryDirectory() as tmp:
             repos = [Path(tmp) / name for name in ("public", "private")]
             public, private = repos
@@ -88,8 +90,13 @@ class CommitBoundaryTests(unittest.TestCase):
             (public / judge.AGENTS_MD).write_text("- Keep existing behavior.\n")
             (private / "state").mkdir(parents=True)
             (private / "state/judged.txt").touch()
-            (private / "decisions.jsonl").touch()
+            prior = json.dumps({"action": "watch", "rule": "Earlier preference", "reason": "Earlier evidence"}) + "\n"
+            (private / "decisions.jsonl").write_text(prior)
             (private / "state/eval-cases.jsonl").write_text("frozen case data\n")
+            batch = [{"id": "reply", "ts": "2026-01-01"}]
+            following = [{"id": "following", "ts": "2026-01-02"}]
+            (private / "inbox/host").mkdir(parents=True)
+            (private / "inbox/host/month.jsonl").write_text("".join(json.dumps(e) + "\n" for e in batch + following))
             for repo in repos:
                 judge.git(repo, "init", "--quiet")
                 judge.git(repo, "config", "user.name", "Test")
@@ -98,36 +105,66 @@ class CommitBoundaryTests(unittest.TestCase):
                 judge.git(repo, "commit", "--quiet", "-m", "Fixture")
             original_heads = [judge.git(repo, "rev-parse", "HEAD") for repo in repos]
             run = subprocess.run
+            proposals = 0
 
             def propose(args, **kwargs):
+                nonlocal proposals
                 if args[0] == "pi":
-                    (public / judge.AGENTS_MD).write_text("- Preserve unrelated behavior.\n")
-                    (private / "decisions.jsonl").write_text('{"action": "revise"}\n')
+                    proposals += 1
+                    if proposals == 1:
+                        (public / judge.AGENTS_MD).write_text("- Preserve unrelated behavior.\n")
+                    entry = {"action": "revise" if proposals == 1 else "watch",
+                             "rule": "Preserve unrelated behavior.", "replaces": "Keep existing behavior.",
+                             "reason": "A correction", "evidence": ["reply"]}
+                    with (private / "decisions.jsonl").open("a") as file:
+                        file.write(json.dumps(entry) + "\n")
                     return subprocess.CompletedProcess(args, 0)
                 return run(args, **kwargs)
 
+            summary = {"accepted": accepted, "out": tmp,
+                       "regressions": ["case"] if not accepted and not unproven else [],
+                       "unproven": ["case"] if unproven else []}
             with patch.object(judge.subprocess, "run", side_effect=propose), \
-                    patch.object(judge, "regression_check", return_value={"accepted": accepted, "out": tmp}, side_effect=error) as check, \
+                    patch.object(judge, "regression_check", return_value=summary, side_effect=error) as check, \
                     patch.object(judge, "push") as push:
-                batch = [{"id": "reply", "ts": "2026-01-01"}]
                 if accepted:
                     judge.judge(private, public, batch, "model")
                     self.assertEqual(push.call_args_list, [call(public, rebase=False), call(private)])
                     self.assertEqual((private / "state/judged.txt").read_text(), "reply\n")
                     self.assertNotEqual(judge.git(public, "rev-parse", "HEAD"), original_heads[0])
-                else:
-                    with self.assertRaises(type(error) if error else SystemExit):
+                elif error:
+                    with self.assertRaises(type(error)):
                         judge.judge(private, public, batch, "model")
                     push.assert_not_called()
                     self.assertEqual([judge.git(repo, "rev-parse", "HEAD") for repo in repos], original_heads)
                     self.assertEqual((public / judge.AGENTS_MD).read_text(), "- Keep existing behavior.\n")
-                    self.assertEqual((private / "decisions.jsonl").read_text(), "")
+                    self.assertEqual((private / "decisions.jsonl").read_text(), prior)
                     self.assertEqual((private / "state/judged.txt").read_text(), "")
-                    self.assertEqual((private / "state/eval-cases.jsonl").read_text(), "frozen case data\n")
+                else:
+                    judge.judge(private, public, batch, "model")
+                    self.assertEqual(judge.git(public, "rev-parse", "HEAD"), original_heads[0])
+                    self.assertNotEqual(judge.git(private, "rev-parse", "HEAD"), original_heads[1])
+                    self.assertEqual((public / judge.AGENTS_MD).read_text(), "- Keep existing behavior.\n")
+                    decisions = (private / "decisions.jsonl").read_text()
+                    self.assertTrue(decisions.startswith(prior))
+                    held = json.loads(decisions.splitlines()[-1])
+                    self.assertEqual(held["action"], "watch")
+                    self.assertEqual(held["evaluation"], {"outcome": "held", "proposed_action": "revise", "run": tmp})
+                    self.assertIn("improvement was not demonstrated" if unproven else "behavior regressed", held["reason"])
+                    self.assertEqual((private / "state/judged.txt").read_text(), "reply\n")
+                    self.assertEqual(judge.pending_batches(private, 120000), [following])
+                    judge.judge(private, public, following, "model")
+                    self.assertEqual(push.call_args_list, [call(private), call(private)])
+                    self.assertEqual(judge.pending_batches(private, 120000), [])
+                    self.assertEqual((private / "state/judged.txt").read_text(), "reply\nfollowing\n")
+                self.assertEqual((private / "state/eval-cases.jsonl").read_text(), "frozen case data\n")
                 check.assert_called_once()
 
-    def test_rejection_leaves_both_heads_and_pending_replies_unchanged(self):
+    def test_regression_is_held_without_blocking_the_following_batch(self):
         self.exercise(False)
+
+    def test_unproven_proposal_is_held_without_blocking_the_following_batch(self):
+        self.exercise(False, unproven=True)
 
     def test_acceptance_reaches_commits_only_after_the_check(self):
         self.exercise(True)
