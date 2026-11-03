@@ -31,6 +31,6 @@ The task message gives the path of each input.
    - Include no private details, such as project names, client names, code, hosts or people.
 8. Append one JSON line to decisions.jsonl for each candidate that is not "skip". Use these fields: `date`, `action`, `rule`, `replaces` (the old rule text, or null), `reason`, `projects` (list) and `evidence` (up to 5 reply `id` values).
 9. If you changed AGENTS.md, write a commit message to the commit message path. Use the subject `AGENTS.md: <summary>`, and in the body list each change with a short, general reason. The repository is public, so include no private details. If you did not change AGENTS.md, do not create the file.
-10. Do not change any other file.
+10. Do not change any other file. Do not commit or push; the script checks the proposed text first.
 
 Finish with a summary of 5 lines or fewer.
