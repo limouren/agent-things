@@ -97,7 +97,6 @@ Extensions for [pi](https://github.com/mariozechner/pi-coding-agent).
 | Extension                         | Description                                   |
 | --------------------------------- | --------------------------------------------- |
 | [notify-on-idle](#notify-on-idle) | Desktop notifications when pi completes tasks |
-| [sandbox](#sandbox)               | OS-level sandboxing for bash commands         |
 | [usage](#usage)                   | Show Anthropic + OpenAI subscription usage    |
 
 ### notify-on-idle
@@ -111,23 +110,6 @@ Prerequisites:
 ```bash
 ln -s "$(pwd)/pi-extensions/notify-on-idle.ts" ~/.pi/agent/extensions/
 ln -s "$(pwd)/pi-extensions/assets" ~/.pi/agent/extensions/
-```
-
-### sandbox
-
-OS-level sandboxing for bash commands. Stolen from [pi examples](https://github.com/mariozechner/pi-coding-agent/tree/main/examples/extensions/sandbox).
-
-**Difference from stock**: Sandbox is disabled by default. Use `--sandbox` to enable, or set `enabled: true` in config.
-
-Prerequisites:
-
-- `ripgrep` (rg)
-- `bubblewrap` (bwrap, Linux only)
-- `socat` (Linux only)
-
-```bash
-ln -s "$(pwd)/pi-extensions/sandbox" ~/.pi/agent/extensions/
-cd pi-extensions/sandbox && npm install
 ```
 
 ### usage
