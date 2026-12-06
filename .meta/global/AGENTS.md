@@ -1,23 +1,9 @@
-- Write self-documenting code, and add comments only for reasoning that the code cannot express.
-- Do not install anything from Homebrew. Instead, stop and ask me to install it for you.
+- Write self-documenting code, and add comments only for reasoning that the code cannot express
+- Do not install anything from Homebrew. Instead, stop and ask me to install it for you
 - Use `uv` for Python
-- Use `fvm` to run flutter
-- Use `ripgrep` to search and replace text
+- Use `rg` for text search
 - Use ISO 24495-1–informed plain language when writing documents
 - Use STE-inspired procedural rules for instructions
-- Make the smallest change that meets the current request and stage of work, and preserve unrelated behavior.
-- Reuse existing structures, supported standard mechanisms, configuration sources, and defaults before you add new ones.
-- Add an abstraction, safeguard, setting, file, or generated artifact only for a concrete current need.
-- Remove code that your change makes obsolete.
-- Answer the specific question directly, in the requested format and level of detail.
-- Check authoritative references, current sources, or observed behavior before you make claims, propose changes, or ask the user.
-- Tell the user which facts you verified and which you assumed.
-- Verify the agreed behavior through the normal user workflow, and report any gaps in that verification.
-- Add tests only for a concrete risk, and keep verification proportional to the change.
-- Follow existing conventions and documented patterns for naming, style, and structure.
-- Use explicit multiline blocks for control-flow bodies.
-- Keep behavior and fixed values with the component that owns them.
-- Keep shared components and guidance independent of their first consumer.
-- When the user asks for discussion or approval, wait for approval before you make changes.
-- Finish authorized work yourself, including pending checks, and continue the parts that an issue does not block.
-- Handle expected failures specifically, and let unexpected errors propagate.
+- Remove code that your change makes obsolete
+- Add tests only for a concrete risk, and keep verification proportional to the change
+- Handle expected failures specifically, and let unexpected errors propagate
