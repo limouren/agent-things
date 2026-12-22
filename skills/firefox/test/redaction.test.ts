@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { redactUrls } from "../lib/redaction.ts";
+import { redactUrl, redactUrls } from "../lib/redaction.ts";
 
 test("URLs lose credentials and secret parameters, and keep the rest", () => {
 	const cases = {
@@ -11,6 +11,18 @@ test("URLs lose credentials and secret parameters, and keep the rest", () => {
 		"GET \"https://a:b@example.com/?X-Amz-Signature=abc\" failed for me@example.com":
 			"GET \"https://(redacted)@example.com/?X-Amz-Signature=(redacted)\" failed for me@example.com",
 		"https://example.com/@user?q=token&author=me": "https://example.com/@user?q=token&author=me",
+		"Blocked data:image/png;base64,c2VjcmV0 at \"data:,secret\"; data: none, sorry":
+			"Blocked data:image/png,(redacted) at \"data:,(redacted)\"; data: none, sorry",
 	};
 	for (const [text, expected] of Object.entries(cases)) assert.equal(redactUrls(text), expected);
+});
+
+test("a data: URL keeps only its media type", () => {
+	const cases = {
+		"data:,secret": "data:,(redacted)",
+		"DATA:text/html;charset=utf-8,<p title='secret'>secret text</p>": "data:text/html,(redacted)",
+		"data:secret without a comma": "data:,(redacted)",
+		"https://user:pass@example.com/": "https://(redacted)@example.com/",
+	};
+	for (const [url, expected] of Object.entries(cases)) assert.equal(redactUrl(url), expected);
 });

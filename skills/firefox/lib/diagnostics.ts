@@ -10,12 +10,12 @@ import type {
 	NetworkRequestDetails,
 	NetworkTimings,
 } from "./protocol.ts";
-import { isSecretProperty, REDACTED, redactUrls } from "./redaction.ts";
+import { isSecretProperty, REDACTED, redactUrl, redactUrls } from "./redaction.ts";
 
 const MAX_CONSOLE_ENTRIES = 500;
 const MAX_REQUESTS = 1_000;
 const MAX_TEXT_LENGTH = 2_000;
-const MAX_DATA_URL_LENGTH = 100;
+const MAX_FUNCTION_NAME_LENGTH = 100;
 const MAX_STACK_FRAMES = 5;
 const MAX_VALUE_DEPTH = 4;
 
@@ -74,23 +74,24 @@ interface TabEvents {
 	network: EventBuffer<NetworkRequestDetails>;
 }
 
-function cleanText(text: string) {
-	const redacted = redactUrls(text);
-	return redacted.length > MAX_TEXT_LENGTH ? `${redacted.slice(0, MAX_TEXT_LENGTH)}…` : redacted;
+function truncate(text: string, maxLength = MAX_TEXT_LENGTH) {
+	return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
-function requestUrl(url: string) {
-	// The content of a data: URL is a body, not an address.
-	return url.startsWith("data:") && url.length > MAX_DATA_URL_LENGTH
-		? `${url.slice(0, MAX_DATA_URL_LENGTH)}…`
-		: cleanText(url);
+function cleanText(text: string, maxLength?: number) {
+	return truncate(redactUrls(text), maxLength);
+}
+
+function cleanUrl(url: string) {
+	return truncate(redactUrl(url));
 }
 
 function plainValue({ type, value }: LogValue, depth = 0): unknown {
 	if (type === "null") return null;
 	if (Array.isArray(value)) {
 		if (depth === MAX_VALUE_DEPTH) return "…";
-		if (type === "array" || type === "set") return value.map((item) => plainValue(item, depth + 1));
+		// Other types are lists, for example a NodeList.
+		if (type !== "object" && type !== "map") return value.map((item) => plainValue(item, depth + 1));
 		return Object.fromEntries(value.map(([key, item]) => {
 			const name = typeof key === "string" ? key : JSON.stringify(plainValue(key, depth + 1));
 			return [name, isSecretProperty(name) ? REDACTED : plainValue(item, depth + 1)];
@@ -101,7 +102,8 @@ function plainValue({ type, value }: LogValue, depth = 0): unknown {
 
 /** Firefox shows an object only as, for example, "Object(2)". Its arguments contain the properties. */
 function consoleText({ text, args = [] }: LogEntry) {
-	const objects = args.filter(({ value }) => Array.isArray(value));
+	const objects = args.filter(({ type, value }) =>
+		["object", "array", "map", "set"].includes(type) && Array.isArray(value));
 	const placeholder = /\b(?:Object|Array|Map|Set)\(\d+\)/g;
 	// With a different count, the page wrote such a text itself, so the order is not reliable.
 	if (text?.match(placeholder)?.length !== objects.length) return text;
@@ -117,8 +119,8 @@ function consoleEntry(entry: LogEntry): ConsoleEntry {
 		text: cleanText(consoleText(entry) || `(${entry.method ?? "error"} without a message)`),
 		stack: callFrames.slice(0, MAX_STACK_FRAMES).map(({ functionName, url, lineNumber, columnNumber }) => {
 			// Firefox counts from 0, but editors count from 1.
-			const location = `${cleanText(url)}:${lineNumber + 1}:${columnNumber + 1}`;
-			return functionName ? `${functionName} (${location})` : location;
+			const location = `${cleanUrl(url)}:${lineNumber + 1}:${columnNumber + 1}`;
+			return functionName ? `${cleanText(functionName, MAX_FUNCTION_NAME_LENGTH)} (${location})` : location;
 		}),
 	};
 }
@@ -126,7 +128,7 @@ function consoleEntry(entry: LogEntry): ConsoleEntry {
 function recordedHeaders(response: HTTPResponse) {
 	const headers = response.headers();
 	return Object.fromEntries(
-		RECORDED_HEADERS.filter((name) => name in headers).map((name) => [name, cleanText(headers[name])]),
+		RECORDED_HEADERS.filter((name) => name in headers).map((name) => [name, cleanUrl(headers[name])]),
 	);
 }
 
@@ -188,7 +190,7 @@ export class Diagnostics {
 				id: `r${this.#requestCount += 1}`,
 				time: new Date().toISOString(),
 				method: request.method(),
-				url: requestUrl(request.url()),
+				url: cleanUrl(request.url()),
 				state: "pending",
 			};
 			records.set(request, record);

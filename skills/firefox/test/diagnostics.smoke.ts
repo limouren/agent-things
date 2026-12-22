@@ -17,14 +17,21 @@ test("console and network events are recorded per tab without secrets", async (t
 	assert.deepEqual(texts(messages), [
 		"error console Save failed: TypeError: no network",
 		"error exception RangeError: Not handled",
+		'info console Elements {"titles":["[node]"],"map":{"{\\"id\\":1}":"one"}}',
+		"info console From a data URL",
 		"info console Inside frame",
 		'info console Loading {"step":1,"password":"(redacted)"}',
 		"warn console Slow response from /api?access_token=(redacted)&page=2",
 	]);
 	assert.match(messages.find(({ text }) => text.startsWith("Save"))!.stack[0], /\/diagnostics\.html:10:\d+$/);
+	assert.equal(
+		messages.find(({ text }) => text === "From a data URL")!.stack[0].replace(/:\d+:\d+\)$/, ")"),
+		`${"long".repeat(25)}… (data:text/javascript,(redacted))`,
+	);
 	assert.deepEqual(texts((await json("console", "--level", "error")).entries), texts(messages).slice(0, 2));
 
 	const list = async (...args: string[]) => (await json("network", ...args)).entries as NetworkRequest[];
+	assert.equal((await list("--url", "data:text/javascript,(redacted)")).length, 1);
 	const [disconnected, ...otherFailures] = await list("--failed");
 	assert.equal(otherFailures.length, 0);
 	assert.match(disconnected.url, /\/disconnect$/);

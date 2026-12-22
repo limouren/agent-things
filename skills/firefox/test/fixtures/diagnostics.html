@@ -8,7 +8,9 @@
 			console.log("Loading", { step: 1, password: "secret-value" });
 			console.warn("Slow response from /api?access_token=secret-value&page=2");
 			console.error("Save failed:", new TypeError("no network"));
+			console.info("Elements", { titles: document.querySelectorAll("title"), map: new Map([[{ id: 1 }, "one"]]) });
 		</script>
+		<script src="data:text/javascript,/* secret-value */ ({ ['long'.repeat(100)]() { console.info('From a data URL'); } })['long'.repeat(100)]();"></script>
 	</head>
 	<body>
 		<iframe srcdoc="<script>console.info('Inside frame')</script>"></iframe>

@@ -145,7 +145,7 @@ Firefox records these events for each tab from the moment that the tab opens. Th
 - Lists show the newest 50 entries. To list more, use `--limit`. Firefox keeps the newest 500 messages and 1,000 requests of each tab.
 - An HTTP error is a finished request. `--failed` does not list it.
 - Times are in UTC.
-- Bodies, cookies and most headers are not recorded. User names, passwords and parameters that appear to hold secrets are removed from URLs. Other text that the page logs is shown, and can contain secrets.
+- Bodies, cookies and most headers are not recorded. Of a `data:` URL, only the media type is recorded. User names, passwords and parameters that appear to hold secrets are removed from URLs. Other text that the page logs is shown, and can contain secrets.
 
 ### Screenshot
 
