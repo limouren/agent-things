@@ -1,4 +1,4 @@
-import type { ElementHandle, Frame } from "puppeteer-core";
+import type { ElementHandle, Frame, Page } from "puppeteer-core";
 
 /** Identifies one DOM node. Firefox never gives the ID of a node to a different node. */
 export interface RemoteNode {
@@ -50,7 +50,7 @@ function serializeArgument(value: unknown) {
 }
 
 /** Runs a self-contained function with DOM access in a realm that the page cannot read or change. */
-export async function callIsolated<A extends (Element | string | number | null)[]>(
+export async function callIsolated<A extends (Element | string | number | boolean | null)[]>(
 	frame: Frame,
 	pageFunction: (...args: A) => PageResult | Promise<PageResult>,
 	...args: RemoteArguments<A>
@@ -75,6 +75,17 @@ export function handleNode(handle: ElementHandle<Element>) {
 
 export function elementHandle(frame: Frame, { sharedId }: RemoteNode) {
 	return bidi(frame).isolatedRealm().createHandle({ type: "node", sharedId });
+}
+
+/**
+ * Puppeteer sends all input to the main frame, and Firefox does not forward it to frames from other sites.
+ * The returned devices send input directly to the frame and use its coordinates.
+ */
+export function frameInput(page: Page, frame: Frame) {
+	const inputPage = { mainFrame: () => frame };
+	const createLike = <T extends object>(device: T) =>
+		new (device.constructor as new (page: typeof inputPage) => T)(inputPage);
+	return { mouse: createLike(page.mouse), keyboard: createLike(page.keyboard) };
 }
 
 export function childFrame(parent: Frame, window: RemoteValue) {

@@ -28,10 +28,12 @@ const PROFILE_COPY_EXCLUDES = [
 	"favicons.sqlite",
 ];
 
-const PRIVACY_PREFS = `
+const SESSION_PREFS = `
 user_pref("identity.fxaccounts.enabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("toolkit.telemetry.enabled", false);
+// Lets focusPage move the focus from the address bar to the page.
+user_pref("dom.disable_window_flip", false);
 `;
 
 function errorCode(error: unknown) {
@@ -82,13 +84,13 @@ function flatpakFirefoxIsInstalled() {
 	return spawnSync("flatpak", ["info", "--show-ref", FLATPAK_APP_ID], { stdio: "ignore" }).status === 0;
 }
 
-/** Returned `args` come before Firefox's own arguments. */
+/** Returned `args` come before Firefox's own arguments. A sandboxed Firefox can read only the profile directory. */
 export function findFirefoxLauncher(profileDir: string) {
 	const command = findNativeFirefox();
-	if (command) return { command, args: [] };
+	if (command) return { command, args: [], sandboxed: false };
 	if (process.platform === "linux" && flatpakFirefoxIsInstalled()) {
 		// The sandbox cannot see the private profile unless we grant access to it.
-		return { command: "flatpak", args: ["run", `--filesystem=${profileDir}`, FLATPAK_APP_ID] };
+		return { command: "flatpak", args: ["run", `--filesystem=${profileDir}`, FLATPAK_APP_ID], sandboxed: true };
 	}
 	throw new FirefoxError(`Could not find Firefox (native or Flatpak ${FLATPAK_APP_ID})`);
 }
@@ -172,7 +174,7 @@ async function copyProfile(sourceDir: string, profileDir: string, timeoutMs: num
 	}
 }
 
-async function addPrivacyPrefs(profileDir: string) {
+async function addSessionPrefs(profileDir: string) {
 	const userJs = join(profileDir, "user.js");
 	let existing = "";
 	try {
@@ -182,7 +184,7 @@ async function addPrivacyPrefs(profileDir: string) {
 	}
 	// The copy can be a symlink to the user's own file, so replace it instead of writing through it.
 	await rm(userJs, { force: true });
-	await writeFile(userJs, existing + PRIVACY_PREFS);
+	await writeFile(userJs, existing + SESSION_PREFS);
 }
 
 export async function prepareProfile(
@@ -196,5 +198,5 @@ export async function prepareProfile(
 		const sourceDir = profile.type === "named" ? findNamedProfile(profile.name) : findDefaultProfile();
 		await copyProfile(sourceDir, profileDir, copyTimeoutMs);
 	}
-	await addPrivacyPrefs(profileDir);
+	await addSessionPrefs(profileDir);
 }

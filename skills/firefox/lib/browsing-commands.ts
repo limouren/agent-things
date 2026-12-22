@@ -15,7 +15,7 @@ import type {
 	Viewport,
 } from "./protocol.ts";
 
-async function browse<M extends keyof BrowsingMethods>(
+export async function browse<M extends keyof BrowsingMethods>(
 	method: M,
 	params: BrowsingMethods[M]["params"],
 	options?: { timeoutMs: number },
@@ -56,7 +56,7 @@ function parseCount(value: string) {
 	return count;
 }
 
-function parsePickTimeout(value: string) {
+export function parseTimeout(value: string) {
 	const seconds = parsePositiveNumber(value);
 	// Longer delays overflow Node's timers, which would then fire at once.
 	if (seconds > 86_400) throw new InvalidArgumentError("Use at most 86400 seconds.");
@@ -76,7 +76,7 @@ function refOption() {
 	return new Option("--ref <id>", "use the element with this reference from snapshot or pick").argParser(parseRef);
 }
 
-function tabOption() {
+export function tabOption() {
 	return new Option("--tab <id>", "use this tab instead of the selected tab");
 }
 
@@ -206,7 +206,7 @@ export function addBrowsingCommands(program: Command) {
 		.command("pick")
 		.description("ask the user to click elements in the visible Firefox, and print their references")
 		.argument("<message>", "what the user must pick")
-		.option("--timeout <seconds>", "how long to wait for the user", parsePickTimeout, 300)
+		.option("--timeout <seconds>", "how long to wait for the user", parseTimeout, 300)
 		.addOption(tabOption())
 		.action(async (message: string, { tab, timeout }: TabTarget & { timeout: number }) => {
 			const timeoutMs = timeout * 1000;

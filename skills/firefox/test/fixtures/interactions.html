@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>Interactions</title>
+		<style>
+			.box { width: 60px; height: 40px; background: teal; }
+			#covered { position: relative; width: max-content; }
+			#overlay { position: absolute; inset: 0; }
+			#spacer { height: 2000px; }
+		</style>
+	</head>
+	<body>
+		<output id="log"></output>
+		<form id="form">
+			<input id="name" aria-label="Name" value="old">
+			<input id="secret" aria-label="Secret" type="password">
+			<textarea id="note" aria-label="Note">old</textarea>
+			<input id="date" aria-label="Date" type="date">
+			<select id="plan" aria-label="Plan">
+				<option value="f">Free</option>
+				<option value="t">Team</option>
+				<option value="x" disabled>Old</option>
+			</select>
+			<input id="file" aria-label="Photo" type="file" hidden>
+			<button>Send</button>
+		</form>
+		<button class="twin">Twin</button> <button class="twin">Twin</button>
+		<button id="disabled" disabled>Disabled</button>
+		<div id="covered"><button id="under">Under</button><div id="overlay"></div></div>
+		<button id="alert">Alert</button>
+		<button id="later">Later</button>
+		<p id="message" hidden>All <b>changes</b> saved</p>
+		<div id="handle" class="box">Handle</div>
+		<div id="card" class="box" draggable="true">Card</div>
+		<div id="drop" class="box">Drop</div>
+		<div id="spacer"></div>
+		<iframe id="other-site" title="Other site" height="60"></iframe>
+		<script>
+			const byId = (id) => document.getElementById(id);
+			const log = (text) => { byId("log").textContent = text; };
+			const logFrom = (target, type, describe) =>
+				target.addEventListener(type, (event) => log(`${describe(event)} trusted=${event.isTrusted}`));
+
+			for (const id of ["name", "note", "plan", "date"]) logFrom(byId(id), "input", () => `${id}=${byId(id).value}`);
+			byId("form").addEventListener("submit", (event) => { event.preventDefault(); log("submitted"); });
+			byId("note").addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) log("sent"); });
+			logFrom(byId("secret"), "keydown", () => `length=${byId("secret").value.length + 1}`);
+			byId("file").addEventListener("change", async ({ target: { files: [file] } }) => log(`${file.name}: ${await file.text()}`));
+			logFrom(byId("handle"), "mouseenter", () => "hovered");
+			document.addEventListener("keydown", (event) => {
+				if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "k") log(`shortcut trusted=${event.isTrusted}`);
+			});
+			for (const button of document.querySelectorAll("button")) logFrom(button, "click", () => `clicked ${button.textContent}`);
+			byId("alert").addEventListener("click", () => alert("Stop here"));
+			byId("later").addEventListener("click", () => setTimeout(() => {
+				byId("message").hidden = !byId("message").hidden;
+				history.pushState(null, "", "?saved=1");
+			}, 500));
+
+			byId("handle").addEventListener("mousedown", () => {
+				document.addEventListener("mouseup", ({ target }) => log(`released on ${target.id}`), { once: true });
+			});
+			byId("card").addEventListener("dragstart", (event) => event.dataTransfer.setData("text/plain", "card"));
+			byId("drop").addEventListener("dragover", (event) => event.preventDefault());
+			byId("drop").addEventListener("drop", (event) => log(`dropped ${event.dataTransfer.getData("text/plain")}`));
+
+			// Firefox runs a page from another site in another process.
+			byId("other-site").src = `http://localhost:${location.port}/form.html`;
+		</script>
+	</body>
+</html>

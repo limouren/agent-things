@@ -27,6 +27,8 @@
 		<script>
 			document.querySelector("x-card").attachShadow({ mode: "open" }).innerHTML = "<button>In shadow</button>";
 			document.querySelector("#many").innerHTML = "<li>Item</li>".repeat(300);
+			document.querySelector("h1").addEventListener("click", () => document.body.prepend(document.createElement("button")));
+			document.querySelector("#tile").addEventListener("click", ({ currentTarget: tile }) => tile.replaceWith(tile.cloneNode(true)));
 			// The page must not be able to change what a snapshot reports.
 			Element.prototype.getAttribute = () => "changed";
 			document.querySelector = () => null;

@@ -1,15 +1,28 @@
+import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { Browser, Page } from "puppeteer-core";
+import { basename, join } from "node:path";
+import type { Browser, Dialog, Page } from "puppeteer-core";
 import { withTimeout } from "./browser-runtime.ts";
 import { extractContent } from "./content.ts";
+import {
+	actionTarget,
+	checkUploadFile,
+	clickElement,
+	dragElement,
+	enterText,
+	focusPage,
+	hoverElement,
+	pressKey,
+	uploadFile,
+} from "./interactions.ts";
 import { FirefoxError } from "./ipc.ts";
 import { handleNode } from "./isolated-page.ts";
 import { parsePageUrl } from "./page-url.ts";
 import { pickElements } from "./picker.ts";
-import type { BrowsingMethods, TabTarget } from "./protocol.ts";
+import type { ActionResult, BrowsingMethods, ElementTarget, TabTarget } from "./protocol.ts";
 import { takeSnapshot } from "./snapshot.ts";
 import { ElementTargets } from "./targets.ts";
+import { waitUntil } from "./wait.ts";
 
 type BrowsingHandlers = {
 	[M in keyof BrowsingMethods]: (
@@ -27,6 +40,14 @@ const METHODS: Record<keyof BrowsingMethods, true> = {
 	screenshot: true,
 	snapshot: true,
 	pick: true,
+	click: true,
+	hover: true,
+	fill: true,
+	type: true,
+	key: true,
+	drag: true,
+	upload: true,
+	wait: true,
 	viewport: true,
 	cookies: true,
 };
@@ -53,10 +74,15 @@ export class BrowsingSession implements BrowsingHandlers {
 	#tabCount = 0;
 	#selected: Page | undefined;
 	#targets = new ElementTargets();
+	#uploadDir: string | undefined;
+	/** Tabs whose last action did not end yet, usually because of a dialog. */
+	#blockedPages = new WeakSet<Page>();
 
-	constructor(browser: Browser, { maskWebDriver }: { maskWebDriver: boolean }) {
+	/** Set uploadDir if Firefox can read files only from there. */
+	constructor(browser: Browser, { maskWebDriver, uploadDir }: { maskWebDriver: boolean; uploadDir?: string }) {
 		this.#browser = browser;
 		this.#maskWebDriver = maskWebDriver;
+		this.#uploadDir = uploadDir;
 	}
 
 	handles(method: string): method is keyof BrowsingMethods {
@@ -83,7 +109,7 @@ export class BrowsingSession implements BrowsingHandlers {
 		return pages;
 	}
 
-	async targetPage(tab?: string) {
+	async #targetPage(tab?: string) {
 		const pages = await this.#openPages();
 		if (tab !== undefined) {
 			const page = pages.find((candidate) => this.#tabId(candidate) === tab);
@@ -99,7 +125,7 @@ export class BrowsingSession implements BrowsingHandlers {
 	}
 
 	async #pageToOpenIn({ tab, newTab }: { tab?: string; newTab?: boolean }) {
-		if (tab !== undefined) return this.targetPage(tab);
+		if (tab !== undefined) return this.#targetPage(tab);
 		await this.#openPages();
 		if (newTab || !this.#selected) this.#selected = await this.#browser.newPage();
 		return this.#selected;
@@ -125,14 +151,14 @@ export class BrowsingSession implements BrowsingHandlers {
 	}
 
 	async selectTab({ tab }: { tab: string }) {
-		const page = await this.targetPage(tab);
+		const page = await this.#targetPage(tab);
 		await page.bringToFront();
 		this.#selected = page;
 		return { tab, url: page.url() };
 	}
 
 	async closeTab({ tab }: { tab: string }) {
-		const page = await this.targetPage(tab);
+		const page = await this.#targetPage(tab);
 		if ((await this.#browser.pages()).length === 1) {
 			throw new FirefoxError(
 				`${tab} is the only tab, and Firefox cannot close it. Run \`firefox stop\` to end the session.`,
@@ -145,11 +171,11 @@ export class BrowsingSession implements BrowsingHandlers {
 	}
 
 	async read({ tab }: TabTarget) {
-		return extractContent(await this.targetPage(tab));
+		return extractContent(await this.#targetPage(tab));
 	}
 
 	async screenshot({ tab, ref, selector, fullPage, path }: BrowsingMethods["screenshot"]["params"]) {
-		const page = await this.targetPage(tab);
+		const page = await this.#targetPage(tab);
 		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 		const outputPath = path ?? join(tmpdir(), `firefox-screenshot-${timestamp}.png`);
 		if (ref !== undefined) {
@@ -163,7 +189,7 @@ export class BrowsingSession implements BrowsingHandlers {
 	}
 
 	async snapshot({ tab, selector, limit }: BrowsingMethods["snapshot"]["params"]) {
-		const page = await this.targetPage(tab);
+		const page = await this.#targetPage(tab);
 		const element = selector === undefined ? undefined : await this.#targets.resolve(page, { selector });
 		await this.#targets.pruneIfLarge(page);
 		const scope = element && { frame: element.frame, node: handleNode(element) };
@@ -171,7 +197,7 @@ export class BrowsingSession implements BrowsingHandlers {
 	}
 
 	async pick({ tab, message, timeoutMs }: BrowsingMethods["pick"]["params"], signal: AbortSignal) {
-		const page = await this.targetPage(tab);
+		const page = await this.#targetPage(tab);
 		// The user must see the prompt.
 		await page.bringToFront();
 		await this.#targets.pruneIfLarge(page);
@@ -182,14 +208,94 @@ export class BrowsingSession implements BrowsingHandlers {
 		}));
 	}
 
+	async #actionTarget(page: Page, target: ElementTarget) {
+		return actionTarget(target.ref ?? target.selector, await this.#targets.resolve(page, target, { unique: true }));
+	}
+
+	/** Firefox confirms input only after the page handled it, which a dialog prevents until it closes. */
+	async #act({ tab }: TabTarget, action: (page: Page) => Promise<void>): Promise<ActionResult> {
+		const page = await this.#targetPage(tab);
+		// Firefox would hold back the input and send it later, when the page can be different.
+		if (this.#blockedPages.has(page)) {
+			throw new FirefoxError(
+				"An earlier action still blocks this tab, usually because of a dialog. Close the dialog in Firefox first.",
+			);
+		}
+		const { promise: dialogOpened, resolve: onDialog } = Promise.withResolvers<Dialog>();
+		page.once("dialog", onDialog);
+		this.#blockedPages.add(page);
+		const acting = focusPage(page)
+			.then(() => action(page))
+			.then(() => undefined)
+			.finally(() => this.#blockedPages.delete(page));
+		try {
+			const dialog = await withTimeout(Promise.race([acting, dialogOpened]), 60_000, "The action");
+			return { tab: this.#tabId(page), dialog: dialog && { type: dialog.type(), message: dialog.message() } };
+		} finally {
+			page.off("dialog", onDialog);
+		}
+	}
+
+	async click({ tab, target }: BrowsingMethods["click"]["params"]) {
+		return this.#act({ tab }, async (page) => clickElement(page, await this.#actionTarget(page, target)));
+	}
+
+	async hover({ tab, target }: BrowsingMethods["hover"]["params"]) {
+		return this.#act({ tab }, async (page) => hoverElement(page, await this.#actionTarget(page, target)));
+	}
+
+	async fill({ tab, target, text }: BrowsingMethods["fill"]["params"]) {
+		return this.#act({ tab }, async (page) =>
+			enterText(page, await this.#actionTarget(page, target), text, { replace: true }));
+	}
+
+	async type({ tab, target, text }: BrowsingMethods["type"]["params"]) {
+		return this.#act({ tab }, async (page) =>
+			enterText(page, await this.#actionTarget(page, target), text, { replace: false }));
+	}
+
+	async key({ tab, key, target }: BrowsingMethods["key"]["params"]) {
+		return this.#act({ tab }, async (page) =>
+			pressKey(page, key, target && await this.#actionTarget(page, target)));
+	}
+
+	async drag({ tab, target, destination }: BrowsingMethods["drag"]["params"]) {
+		return this.#act({ tab }, async (page) => dragElement(
+			page,
+			await this.#actionTarget(page, target),
+			await this.#actionTarget(page, destination),
+		));
+	}
+
+	/** The copy stays until the session ends, because the page can read the file at any time. */
+	async #readablePath(path: string) {
+		if (this.#uploadDir === undefined) return path;
+		await mkdir(this.#uploadDir, { recursive: true });
+		const copy = join(await mkdtemp(join(this.#uploadDir, "file-")), basename(path));
+		await copyFile(path, copy);
+		return copy;
+	}
+
+	async upload({ tab, target, path }: BrowsingMethods["upload"]["params"]) {
+		await checkUploadFile(path);
+		return this.#act({ tab }, async (page) =>
+			uploadFile(await this.#actionTarget(page, target), await this.#readablePath(path)));
+	}
+
+	async wait({ tab, condition, timeoutMs }: BrowsingMethods["wait"]["params"], signal: AbortSignal) {
+		const page = await this.#targetPage(tab);
+		await waitUntil(page, condition, { timeoutMs, signal });
+		return { tab: this.#tabId(page), url: page.url() };
+	}
+
 	async viewport({ tab, viewport }: BrowsingMethods["viewport"]["params"]) {
-		const page = await this.targetPage(tab);
+		const page = await this.#targetPage(tab);
 		await page.setViewport(viewport);
 		return page.viewport();
 	}
 
 	async cookies({ tab, showValues }: BrowsingMethods["cookies"]["params"]) {
-		const cookies = await (await this.targetPage(tab)).cookies();
+		const cookies = await (await this.#targetPage(tab)).cookies();
 		return cookies.map(({ name, value, domain, path, httpOnly, secure }) => ({
 			name,
 			...(showValues && { value }),

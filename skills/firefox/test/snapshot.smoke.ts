@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { PageSnapshot } from "../lib/protocol.ts";
-import { runCli, runScript, startBrowsing } from "./support.ts";
+import { runCli, startBrowsing } from "./support.ts";
 
 function refOf({ elements }: PageSnapshot, name: string) {
 	const element = elements.find((candidate) => candidate.name === name);
@@ -44,10 +44,6 @@ test("a snapshot shows visible controls and their state, but no passwords", asyn
 test("a reference stays with its element and never moves to another one", async (t) => {
 	const { cacheDir, json, baseUrl } = await startBrowsing(t);
 	const page = `${baseUrl}/form.html`;
-	const evaluate = async (code: string) => {
-		const { exitCode, stderr } = await runScript(cacheDir, "firefox-eval.js", code);
-		assert.equal(exitCode, 0, stderr);
-	};
 	const assertRejected = async (ref: string, message: RegExp) => {
 		const { exitCode, stderr } = await runCli(cacheDir, "screenshot", "--ref", ref);
 		assert.equal(exitCode, 1);
@@ -57,7 +53,7 @@ test("a reference stays with its element and never moves to another one", async 
 	await json("open", page);
 
 	const first: PageSnapshot = await json("snapshot");
-	await evaluate('document.body.prepend(document.createElement("button"))');
+	await json("click", refOf(first, "Create account"));
 	const second: PageSnapshot = await json("snapshot");
 	assert.notEqual(second.elements[0].ref, first.elements[0].ref);
 	for (const name of ["Create account", "Email", "In shadow", "Inside frame"]) {
@@ -70,7 +66,7 @@ test("a reference stays with its element and never moves to another one", async 
 	await json("screenshot", "--ref", refOf(first, "In shadow"));
 	await json("screenshot", "--ref", refOf(first, "Inside frame"));
 
-	await evaluate('(() => { const old = document.getElementById("tile"); old.replaceWith(old.cloneNode(true)); })()');
+	await json("click", refOf(first, "Tile"));
 	await assertRejected(refOf(first, "Tile"), stale);
 	assert.notEqual(refOf(await json("snapshot"), "Tile"), refOf(first, "Tile"));
 

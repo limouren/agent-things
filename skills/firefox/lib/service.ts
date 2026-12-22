@@ -8,7 +8,6 @@ import { BrowsingSession } from "./browsing.ts";
 import { CACHE_DIR } from "./cache.ts";
 import { loadAndExtractContent } from "./content.ts";
 import { prepareProfile } from "./firefox.ts";
-import { handleInteractiveRequest } from "./interactive.js";
 import { FirefoxError, FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
 import type { PingResult, ServiceKind, SessionProfile } from "./protocol.ts";
 
@@ -142,7 +141,7 @@ function ping(): PingResult {
 	};
 }
 
-// The remaining JS commands do not have typed parameters yet.
+// The parameters are JSON from the socket. The CLI sends the type that belongs to the method.
 async function dispatch(method: string, params: any, clientSignal: AbortSignal): Promise<unknown> {
 	if (method === "stop") {
 		await shutdown();
@@ -163,11 +162,10 @@ async function dispatch(method: string, params: any, clientSignal: AbortSignal):
 		throw new FirefoxError("pick needs a visible Firefox, but this session is headless. Run `firefox snapshot` instead.");
 	}
 
-	const job = interactiveQueue.then(() => {
+	if (!browsing.handles(method)) throw new Error(`Unknown interactive method: ${method}`);
+	const job = interactiveQueue.then((): Promise<unknown> => {
 		clientSignal.throwIfAborted();
-		return browsing.handles(method)
-			? browsing[method](params, clientSignal)
-			: handleInteractiveRequest(browsing, method, params);
+		return browsing[method](params, clientSignal);
 	});
 	interactiveQueue = job.catch(() => {});
 	return job;
@@ -210,11 +208,12 @@ function handleConnection(socket: Socket) {
 
 async function start() {
 	await prepareProfile(profileDir, profile);
-	({ browser, proc: firefoxProc, headless } = await launchFirefox({
-		headless: kind === "content",
-		profileDir,
-	}));
-	browsing = new BrowsingSession(browser, { maskWebDriver });
+	const firefox = await launchFirefox({ headless: kind === "content", profileDir });
+	({ browser, proc: firefoxProc, headless } = firefox);
+	browsing = new BrowsingSession(browser, {
+		maskWebDriver,
+		uploadDir: firefox.sandboxed ? join(profileDir, "uploads") : undefined,
+	});
 	firefoxProc.once("exit", () => shutdown());
 
 	const listener = createServer(handleConnection);

@@ -42,7 +42,7 @@ On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla
 
 URLs must be complete. `javascript:` URLs are not allowed.
 
-Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to `open`, `read`, `snapshot`, `pick`, `screenshot`, `viewport` or `cookies`.
+Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to it. The commands `status`, `tabs` and `read URL` do not take this option.
 
 If the selected tab closes and one tab remains, commands use that tab. If several tabs remain, select one first; `open` uses a new tab instead.
 
@@ -81,14 +81,50 @@ A reference stays the same while its element stays on the page. It belongs to on
 
 Snapshots include open shadow DOM and frames. They do not include closed shadow DOM or content with `aria-hidden="true"`. A frame that does not answer is marked `unavailable`. `--selector` searches only the main document, not frames.
 
-### Evaluate JavaScript
+### Interact with elements
 
 ```bash
-{baseDir}/firefox-eval.js 'document.title'
-{baseDir}/firefox-eval.js 'document.querySelectorAll("a").length'
+{baseDir}/firefox click e14
+{baseDir}/firefox hover e14
+{baseDir}/firefox fill e2 'a@example.com'          # Replace the value of a field
+{baseDir}/firefox fill e5 'Team'                   # Select an option by its label or value
+{baseDir}/firefox type e2 ' more'                  # Type at the insertion point; keep the value
+{baseDir}/firefox key Enter                        # Send a key to the focused element
+{baseDir}/firefox key Control+a e2                 # Focus an element, then send a key
+{baseDir}/firefox drag e20 e21
+{baseDir}/firefox upload e8 ./photo.png            # Select a file in a control with the role "file"
+{baseDir}/firefox click 'css=#login button'        # Use a CSS selector instead of a reference
 ```
 
-Code runs in an async function in the selected tab.
+Identify an element with a reference from `snapshot` or `pick`, or with `css=SELECTOR`. A selector searches only the main document and must match exactly one element.
+
+- `click`, `hover` and `drag` scroll to the element. They fail if a different element covers it.
+- `fill` sets date, time, color and range controls in the HTML value format, for example `2024-02-29`. To change a checkbox or radio button, use `click`.
+- In `type`, a line break presses Enter, which can submit a form. In `fill`, it adds a line.
+- `key` accepts the modifiers `Alt`, `Control`, `Meta` and `Shift`. Key names are case-sensitive, for example `Enter`, `Escape`, `Tab`, `Space`, `ArrowDown` and `F5`.
+- If the text starts with a dash, put `--` before the target: `fill -- e2 '-5 dB'`.
+- Output and errors do not show the text of `fill` and `type`.
+- `drag` needs both elements in the same frame and in the window at the same time.
+
+If the page does not have the focus, an action shows its tab first.
+
+If an action opens a dialog, the command ends and shows the message. Close the dialog in Firefox before you use more actions in that tab.
+
+### Wait for a change
+
+```bash
+{baseDir}/firefox wait --text 'Changes saved'
+{baseDir}/firefox wait --selector '.results li'
+{baseDir}/firefox wait --selector '.spinner' --gone
+{baseDir}/firefox wait --url '/dashboard' --timeout 60   # Default: 30 seconds
+```
+
+Use one of `--text`, `--selector` and `--url`. The command fails if the time runs out. Other commands for this Firefox wait until it ends.
+
+- `--text` finds visible text in the page and its frames. It ignores letter case, and does not search the values of fields.
+- `--selector` needs at least one visible element that matches in the main document.
+- `--url` needs a URL that contains the text.
+- `--gone` waits until the text or element is not visible.
 
 ### Screenshot
 
@@ -130,12 +166,6 @@ The setting stays on the tab until you reset it. Tabs that you open later use th
 Shows the tab and prints a reference, the HTML and the parents of each element that the user picks. The user can click one element, Cmd/Ctrl+click several elements, press Enter to finish, or press Escape to cancel.
 
 Other commands for this Firefox wait until the pick ends. It also ends if the time runs out, the page navigates or you stop the command. The user can pick inside open shadow DOM, but not inside frames.
-
-### Upload a File
-
-```bash
-{baseDir}/firefox-upload.js /path/to/file
-```
 
 ## Headless Content Extraction
 

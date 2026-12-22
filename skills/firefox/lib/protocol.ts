@@ -82,6 +82,22 @@ export interface PickedElement {
 	parents: string;
 }
 
+export interface ActionResult {
+	tab: string;
+	/** Set if the action opened a dialog. The page does not continue until the dialog closes. */
+	dialog?: { type: string; message: string };
+}
+
+/** Exactly one of text, selector and url is set. */
+export interface WaitCondition {
+	text?: string;
+	selector?: string;
+	/** A part of the URL. */
+	url?: string;
+	/** Waits until the text or element is not visible. */
+	gone?: boolean;
+}
+
 export interface PageContent {
 	url: string;
 	title: string | null;
@@ -104,6 +120,8 @@ export interface CookieInfo {
 	secure: boolean;
 }
 
+type ActionParams = TabTarget & { target: ElementTarget };
+
 export interface BrowsingMethods {
 	open: { params: TabTarget & { url: string; newTab?: boolean }; result: { tab: string; url: string } };
 	tabs: { params: Record<string, never>; result: TabInfo[] };
@@ -117,6 +135,18 @@ export interface BrowsingMethods {
 	snapshot: { params: TabTarget & { selector?: string; limit: number }; result: PageSnapshot };
 	/** The result is null if the user cancels. */
 	pick: { params: TabTarget & { message: string; timeoutMs: number }; result: PickedElement[] | null };
+	click: { params: ActionParams; result: ActionResult };
+	hover: { params: ActionParams; result: ActionResult };
+	fill: { params: ActionParams & { text: string }; result: ActionResult };
+	type: { params: ActionParams & { text: string }; result: ActionResult };
+	/** Without a target, the focused element receives the key. */
+	key: { params: TabTarget & { key: string; target?: ElementTarget }; result: ActionResult };
+	drag: { params: ActionParams & { destination: ElementTarget }; result: ActionResult };
+	upload: { params: ActionParams & { path: string }; result: ActionResult };
+	wait: {
+		params: TabTarget & { condition: WaitCondition; timeoutMs: number };
+		result: { tab: string; url: string };
+	};
 	viewport: { params: TabTarget & { viewport: Viewport | null }; result: Viewport | null };
 	cookies: { params: TabTarget & { showValues?: boolean }; result: CookieInfo[] };
 }

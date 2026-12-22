@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runCli, runScript, serviceRequest, startBrowsing } from "./support.ts";
+import { runCli, serviceRequest, startBrowsing } from "./support.ts";
 
 test("commands use the selected tab, and never guess after it closes", async (t) => {
 	const { cacheDir, json, baseUrl } = await startBrowsing(t);
@@ -17,7 +17,7 @@ test("commands use the selected tab, and never guess after it closes", async (t)
 
 	await json("tabs", "select", "t2");
 	assert.equal((await json("read")).url, page);
-	assert.equal((await runScript(cacheDir, "firefox-eval.js", "location.href")).stdout, `${page}\n`);
+	assert.equal((await json("snapshot")).url, page);
 	assert.equal((await json("read", "--tab", "t1")).url, article);
 	assert.deepEqual(await selected(), ["t2"]);
 
@@ -37,10 +37,10 @@ test("commands use the selected tab, and never guess after it closes", async (t)
 });
 
 test("read uses the live page, or loads a URL separately, and keeps code whitespace", async (t) => {
-	const { cacheDir, json, baseUrl } = await startBrowsing(t);
+	const { json, baseUrl } = await startBrowsing(t);
 	const page = `${baseUrl}/page.html`;
 	await json("open", page);
-	await runScript(cacheDir, "firefox-eval.js", 'document.querySelector("#state").textContent = "Edited."');
+	await json("fill", "css=#state", "Edited.");
 
 	const [live, loaded, article] = await Promise.all([
 		json("read"),

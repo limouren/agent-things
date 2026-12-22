@@ -74,7 +74,7 @@ export async function launchFirefox({ headless, profileDir }: { headless: boolea
 			20_000,
 			"Connecting to Firefox",
 		);
-		return { browser, proc, headless };
+		return { browser, proc, headless, sandboxed: launcher.sandboxed };
 	} catch (error) {
 		await stopFirefox({ proc });
 		throw error;

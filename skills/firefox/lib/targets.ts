@@ -120,10 +120,16 @@ export class ElementTargets {
 	}
 
 	/** The handle stays bound to the element. Actions on it fail if the page removes or replaces the element. */
-	async resolve(page: Page, target: ElementTarget): Promise<ElementHandle<Element>> {
+	async resolve(page: Page, target: ElementTarget, { unique = false } = {}): Promise<ElementHandle<Element>> {
 		if (target.ref === undefined) {
-			const element = await page.$(target.selector);
-			if (!element) throw new FirefoxError(`No element matches selector: ${target.selector}`);
+			const { selector } = target;
+			const [element, ...others] = unique ? await page.$$(selector) : [await page.$(selector)];
+			if (!element) throw new FirefoxError(`No element matches selector: ${selector}`);
+			if (others.length > 0) {
+				throw new FirefoxError(
+					`${others.length + 1} elements match selector: ${selector}. Use a reference or a more specific selector.`,
+				);
+			}
 			return element;
 		}
 
