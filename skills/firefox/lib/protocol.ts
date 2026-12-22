@@ -28,6 +28,60 @@ export interface TabInfo {
 	selected: boolean;
 }
 
+/** Selects one element. A reference comes from a snapshot or from pick. */
+export type ElementTarget = { ref: string; selector?: undefined } | { ref?: undefined; selector: string };
+
+/** Missing states do not apply to the element. */
+export interface ElementState {
+	level?: number;
+	/** The input type, if the role does not show it. */
+	type?: string;
+	value?: string;
+	/** Replaces the value of password fields and other secret fields. */
+	filled?: boolean;
+	options?: string[];
+	checked?: boolean | "mixed";
+	pressed?: boolean | "mixed";
+	selected?: boolean | "mixed";
+	expanded?: boolean | "mixed";
+	current?: boolean;
+	disabled?: boolean;
+	required?: boolean;
+	readonly?: boolean;
+	invalid?: boolean;
+	focused?: boolean;
+	/** Set only for file controls. Other hidden elements are left out. */
+	hidden?: boolean;
+	/** Set if Firefox could not read the content of the frame. */
+	unavailable?: boolean;
+}
+
+export interface SnapshotElement extends ElementState {
+	ref: string;
+	role: string;
+	name?: string;
+	/** The reference of the frame element that contains this element. */
+	frame?: string;
+}
+
+export interface PageSnapshot {
+	tab: string;
+	url: string;
+	title: string;
+	elements: SnapshotElement[];
+	truncated: boolean;
+}
+
+export interface PickedElement {
+	ref: string;
+	tag: string;
+	id: string | null;
+	class: string | null;
+	text: string | null;
+	html: string;
+	parents: string;
+}
+
 export interface PageContent {
 	url: string;
 	title: string | null;
@@ -57,9 +111,12 @@ export interface BrowsingMethods {
 	closeTab: { params: { tab: string }; result: { tab: string } };
 	read: { params: TabTarget; result: PageContent };
 	screenshot: {
-		params: TabTarget & { selector?: string; fullPage?: boolean; path?: string };
+		params: TabTarget & { ref?: string; selector?: string; fullPage?: boolean; path?: string };
 		result: { path: string };
 	};
+	snapshot: { params: TabTarget & { selector?: string; limit: number }; result: PageSnapshot };
+	/** The result is null if the user cancels. */
+	pick: { params: TabTarget & { message: string; timeoutMs: number }; result: PickedElement[] | null };
 	viewport: { params: TabTarget & { viewport: Viewport | null }; result: Viewport | null };
 	cookies: { params: TabTarget & { showValues?: boolean }; result: CookieInfo[] };
 }

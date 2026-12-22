@@ -3,11 +3,25 @@ import { type Command, InvalidArgumentError, Option } from "commander";
 import { ensureFirefox, FirefoxError, FirefoxUnavailableError, request } from "./ipc.ts";
 import { printResult } from "./output.ts";
 import { parsePageUrl } from "./page-url.ts";
-import type { BrowsingMethods, CookieInfo, PageContent, TabInfo, TabTarget, Viewport } from "./protocol.ts";
+import type {
+	BrowsingMethods,
+	CookieInfo,
+	PageContent,
+	PageSnapshot,
+	PickedElement,
+	SnapshotElement,
+	TabInfo,
+	TabTarget,
+	Viewport,
+} from "./protocol.ts";
 
-async function browse<M extends keyof BrowsingMethods>(method: M, params: BrowsingMethods[M]["params"]) {
+async function browse<M extends keyof BrowsingMethods>(
+	method: M,
+	params: BrowsingMethods[M]["params"],
+	options?: { timeoutMs: number },
+) {
 	try {
-		return await request("interactive", method, params);
+		return await request("interactive", method, params, options);
 	} catch (error) {
 		if (error instanceof FirefoxUnavailableError) {
 			throw new FirefoxError("Firefox is not running. Run `firefox start` first.", { cause: error });
@@ -36,8 +50,30 @@ function parsePositiveNumber(value: string) {
 	return number;
 }
 
+function parseCount(value: string) {
+	const count = parsePositiveNumber(value);
+	if (!Number.isInteger(count)) throw new InvalidArgumentError("Use a whole number.");
+	return count;
+}
+
+function parsePickTimeout(value: string) {
+	const seconds = parsePositiveNumber(value);
+	// Longer delays overflow Node's timers, which would then fire at once.
+	if (seconds > 86_400) throw new InvalidArgumentError("Use at most 86400 seconds.");
+	return seconds;
+}
+
 function parsePixels(value: string) {
 	return Math.max(1, Math.round(parsePositiveNumber(value)));
+}
+
+function parseRef(value: string) {
+	if (!/^e\d+$/.test(value)) throw new InvalidArgumentError("Use a reference from `firefox snapshot`, for example e12.");
+	return value;
+}
+
+function refOption() {
+	return new Option("--ref <id>", "use the element with this reference from snapshot or pick").argParser(parseRef);
 }
 
 function tabOption() {
@@ -50,6 +86,38 @@ function describeTab({ id, url, title, selected }: TabInfo) {
 
 function describeContent({ url, title, content }: PageContent) {
 	return [`URL: ${url}`, ...(title ? [`Title: ${title}`] : []), "", content || "(no readable content)"].join("\n");
+}
+
+function describeState([name, value]: [string, unknown]) {
+	return value === true ? name : `${name}=${JSON.stringify(value)}`;
+}
+
+function describeElement({ ref, role, name, frame, ...state }: SnapshotElement) {
+	return [ref, role, ...(name ? [JSON.stringify(name)] : []), ...Object.entries(state).map(describeState)].join(" ");
+}
+
+function describeSnapshot({ tab, url, title, elements, truncated }: PageSnapshot) {
+	const depths = new Map<string, number>();
+	const lines = elements.map((element) => {
+		const depth = element.frame === undefined ? 0 : depths.get(element.frame)! + 1;
+		depths.set(element.ref, depth);
+		return `${"  ".repeat(depth)}${describeElement(element)}`;
+	});
+	return [
+		`Tab: ${tab}`,
+		`URL: ${url}`,
+		...(title ? [`Title: ${title}`] : []),
+		"",
+		...(lines.length > 0 ? lines : ["(no visible elements)"]),
+		...(truncated ? [`… Truncated after ${lines.length} elements. Use --selector to read one part, or increase --limit.`] : []),
+	].join("\n");
+}
+
+function describePicked(elements: PickedElement[] | null) {
+	if (!elements) return "(cancelled)";
+	return elements
+		.map((element) => Object.entries(element).map(([key, value]) => `${key}: ${value ?? "(none)"}`).join("\n"))
+		.join("\n\n");
 }
 
 function describeViewport(viewport: Viewport | null) {
@@ -124,10 +192,34 @@ export function addBrowsingCommands(program: Command) {
 			);
 		});
 	program
+		.command("snapshot")
+		.description("list the visible elements of a page with references for other commands")
+		.option("--selector <css>", "list only the first element that matches and its content")
+		.option("--limit <count>", "maximum number of elements", parseCount, 200)
+		.addOption(tabOption())
+		.action(async (options: BrowsingMethods["snapshot"]["params"]) => printResult(
+			await browse("snapshot", options),
+			describeSnapshot,
+			program.opts(),
+		));
+	program
+		.command("pick")
+		.description("ask the user to click elements in the visible Firefox, and print their references")
+		.argument("<message>", "what the user must pick")
+		.option("--timeout <seconds>", "how long to wait for the user", parsePickTimeout, 300)
+		.addOption(tabOption())
+		.action(async (message: string, { tab, timeout }: TabTarget & { timeout: number }) => {
+			const timeoutMs = timeout * 1000;
+			// The service reports its own timeout. The margin covers commands that run before this one.
+			const picked = await browse("pick", { tab, message, timeoutMs }, { timeoutMs: timeoutMs + 120_000 });
+			printResult(picked, describePicked, program.opts());
+		});
+	program
 		.command("screenshot")
 		.description("save a PNG of the visible part of the page and print its path")
+		.addOption(refOption().conflicts("selector"))
 		.option("--selector <css>", "capture the first element that matches")
-		.addOption(new Option("--full-page", "capture the whole page").conflicts("selector"))
+		.addOption(new Option("--full-page", "capture the whole page").conflicts(["ref", "selector"]))
 		.option("--path <file>", "save to this file instead of the temporary directory")
 		.addOption(tabOption())
 		.action(async ({ path, ...options }: BrowsingMethods["screenshot"]["params"]) => printResult(

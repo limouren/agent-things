@@ -4,11 +4,18 @@ import type { Browser, Page } from "puppeteer-core";
 import { withTimeout } from "./browser-runtime.ts";
 import { extractContent } from "./content.ts";
 import { FirefoxError } from "./ipc.ts";
+import { handleNode } from "./isolated-page.ts";
 import { parsePageUrl } from "./page-url.ts";
+import { pickElements } from "./picker.ts";
 import type { BrowsingMethods, TabTarget } from "./protocol.ts";
+import { takeSnapshot } from "./snapshot.ts";
+import { ElementTargets } from "./targets.ts";
 
 type BrowsingHandlers = {
-	[M in keyof BrowsingMethods]: (params: BrowsingMethods[M]["params"]) => Promise<BrowsingMethods[M]["result"]>;
+	[M in keyof BrowsingMethods]: (
+		params: BrowsingMethods[M]["params"],
+		signal: AbortSignal,
+	) => Promise<BrowsingMethods[M]["result"]>;
 };
 
 const METHODS: Record<keyof BrowsingMethods, true> = {
@@ -18,6 +25,8 @@ const METHODS: Record<keyof BrowsingMethods, true> = {
 	closeTab: true,
 	read: true,
 	screenshot: true,
+	snapshot: true,
+	pick: true,
 	viewport: true,
 	cookies: true,
 };
@@ -43,6 +52,7 @@ export class BrowsingSession implements BrowsingHandlers {
 	#tabIds = new WeakMap<Page, string>();
 	#tabCount = 0;
 	#selected: Page | undefined;
+	#targets = new ElementTargets();
 
 	constructor(browser: Browser, { maskWebDriver }: { maskWebDriver: boolean }) {
 		this.#browser = browser;
@@ -138,18 +148,36 @@ export class BrowsingSession implements BrowsingHandlers {
 		return extractContent(await this.targetPage(tab));
 	}
 
-	async screenshot({ tab, selector, fullPage, path }: BrowsingMethods["screenshot"]["params"]) {
+	async screenshot({ tab, ref, selector, fullPage, path }: BrowsingMethods["screenshot"]["params"]) {
 		const page = await this.targetPage(tab);
 		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 		const outputPath = path ?? join(tmpdir(), `firefox-screenshot-${timestamp}.png`);
-		if (selector === undefined) {
-			await page.screenshot({ path: outputPath, fullPage });
+		if (ref !== undefined) {
+			await (await this.#targets.resolve(page, { ref })).screenshot({ path: outputPath });
+		} else if (selector !== undefined) {
+			await (await this.#targets.resolve(page, { selector })).screenshot({ path: outputPath });
 		} else {
-			const element = await page.$(selector);
-			if (!element) throw new FirefoxError(`No element matches selector: ${selector}`);
-			await element.screenshot({ path: outputPath });
+			await page.screenshot({ path: outputPath, fullPage });
 		}
 		return { path: outputPath };
+	}
+
+	async snapshot({ tab, selector, limit }: BrowsingMethods["snapshot"]["params"]) {
+		const page = await this.targetPage(tab);
+		const element = selector === undefined ? undefined : await this.#targets.resolve(page, { selector });
+		const scope = element && { frame: element.frame, node: handleNode(element) };
+		return { tab: this.#tabId(page), ...await takeSnapshot(page, this.#targets, { scope, limit }) };
+	}
+
+	async pick({ tab, message, timeoutMs }: BrowsingMethods["pick"]["params"], signal: AbortSignal) {
+		const page = await this.targetPage(tab);
+		// The user must see the prompt.
+		await page.bringToFront();
+		const picked = await pickElements(page, { message, timeoutMs, signal });
+		return picked && picked.map(({ element, node }) => ({
+			ref: this.#targets.refFor(page, page.mainFrame(), node),
+			...element,
+		}));
 	}
 
 	async viewport({ tab, viewport }: BrowsingMethods["viewport"]["params"]) {

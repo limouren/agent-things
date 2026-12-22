@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -104,4 +105,16 @@ export async function serveFixtures(t: TestContext) {
 		server.close();
 	});
 	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** Starts a clean session, serves the fixtures, and returns a function that runs a command and parses its JSON. */
+export async function startBrowsing(t: TestContext) {
+	const cacheDir = await isolatedSession(t);
+	const json = async (...args: string[]) => {
+		const { exitCode, stdout, stderr } = await runCli(cacheDir, ...args, "--json");
+		assert.equal(exitCode, 0, stderr);
+		return JSON.parse(stdout);
+	};
+	await json("start", "--no-profile");
+	return { cacheDir, json, baseUrl: await serveFixtures(t) };
 }

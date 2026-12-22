@@ -28,7 +28,7 @@ npm install
 
 Firefox stays running and processes browser operations in order. Commands report an error if it has not been started. `start` fails if Firefox is already running with a different profile. Use the running session, or stop it first.
 
-On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla.firefox`. If `DISPLAY` and `WAYLAND_DISPLAY` are both unset, the interactive Firefox starts headless, and `firefox-pick.js` cannot be used.
+On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla.firefox`. If `DISPLAY` and `WAYLAND_DISPLAY` are both unset, the interactive Firefox starts headless, and `pick` fails.
 
 ### Open pages and manage tabs
 
@@ -42,7 +42,7 @@ On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla
 
 URLs must be complete. `javascript:` URLs are not allowed.
 
-Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to `open`, `read`, `screenshot`, `viewport` or `cookies`.
+Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to `open`, `read`, `snapshot`, `pick`, `screenshot`, `viewport` or `cookies`.
 
 If the selected tab closes and one tab remains, commands use that tab. If several tabs remain, select one first; `open` uses a new tab instead.
 
@@ -53,6 +53,33 @@ If the selected tab closes and one tab remains, commands use that tab. If severa
 ```
 
 Prints the page as Markdown, in its current state. The page does not reload.
+
+### List elements and get references
+
+```bash
+{baseDir}/firefox snapshot                       # Up to 200 visible elements
+{baseDir}/firefox snapshot --selector '#login'   # One element and its content
+{baseDir}/firefox snapshot --limit 500
+```
+
+Each line shows a reference, a role, a name and the state:
+
+```
+e2 textbox "Email" type="email" value="a@example.com" required
+e3 textbox "Password" type="password" filled
+e8 file "Add photo" hidden
+e13 iframe "Details"
+  e14 button "Inside frame"
+```
+
+- "Visible" includes elements that you must scroll to. The last line tells you if the list was truncated.
+- `clickable` marks an element that has no role but appears to respond to clicks. `label` marks a label to click when its control is hidden or is a file control.
+- File controls are listed even if they are hidden.
+- `filled` replaces the value of password fields, and of fields that appear to hold passwords, one-time codes or card numbers.
+
+A reference stays the same while its element stays on the page. It belongs to one tab. After the page navigates or replaces the element, commands reject the reference. Take a new snapshot then.
+
+Snapshots include open shadow DOM and frames. They do not include closed shadow DOM or content with `aria-hidden="true"`. A frame that does not answer is marked `unavailable`. `--selector` searches only the main document, not frames.
 
 ### Evaluate JavaScript
 
@@ -68,11 +95,12 @@ Code runs in an async function in the selected tab.
 ```bash
 {baseDir}/firefox screenshot                        # Visible part of the selected tab
 {baseDir}/firefox screenshot --full-page            # Whole page
-{baseDir}/firefox screenshot --selector '#main'     # One element
+{baseDir}/firefox screenshot --ref e14              # One element from snapshot or pick
+{baseDir}/firefox screenshot --selector '#main'     # First element that matches
 {baseDir}/firefox screenshot --path shot.png        # Save to a specific file
 ```
 
-Prints the path to the PNG. Without `--path`, the file goes to the temporary directory. `--selector` fails if no element matches. `--selector` and `--full-page` cannot be used together.
+Prints the path to the PNG. Without `--path`, the file goes to the temporary directory. `--selector` fails if no element matches. Use only one of `--ref`, `--selector` and `--full-page`.
 
 ### Viewport
 
@@ -92,13 +120,16 @@ The setting stays on the tab until you reset it. Tabs that you open later use th
 {baseDir}/firefox cookies --show-values   # Values can be credentials
 ```
 
-### Pick Elements
+### Ask the user to pick elements
 
 ```bash
-{baseDir}/firefox-pick.js 'Click the close button'
+{baseDir}/firefox pick 'Click the close button'
+{baseDir}/firefox pick 'Click the close button' --timeout 60   # Default: 300 seconds
 ```
 
-The user can click one element, Cmd/Ctrl+click several elements, press Enter to finish, or press Escape to cancel.
+Shows the tab and prints a reference, the HTML and the parents of each element that the user picks. The user can click one element, Cmd/Ctrl+click several elements, press Enter to finish, or press Escape to cancel.
+
+Other commands for this Firefox wait until the pick ends. It also ends if the time runs out, the page navigates or you stop the command. The user can pick inside open shadow DOM, but not inside frames.
 
 ### Upload a File
 

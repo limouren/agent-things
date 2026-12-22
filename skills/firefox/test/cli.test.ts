@@ -19,7 +19,7 @@ async function serveReply(t: TestContext, cacheDir: string, reply: string) {
 test("help lists commands by group", async (t) => {
 	const { exitCode, stdout } = await runCli(await isolatedCache(t), "--help");
 	assert.equal(exitCode, 0);
-	assert.match(stdout, /Session:\n\s+start .*\n(?:\s+.*\n)*\s+status .*\n\s+stop /);
+	assert.match(stdout, /Session:\n +start .*\n(?: +.*\n)* +status .*\n +stop /);
 });
 
 test("an unknown command fails with one error on stderr", async (t) => {

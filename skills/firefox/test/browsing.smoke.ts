@@ -1,19 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import { isolatedSession, runCli, runScript, serveFixtures, serviceRequest } from "./support.ts";
-
-async function startBrowsing(t: TestContext) {
-	const cacheDir = await isolatedSession(t);
-	const json = async (...args: string[]) => {
-		const { exitCode, stdout, stderr } = await runCli(cacheDir, ...args, "--json");
-		assert.equal(exitCode, 0, stderr);
-		return JSON.parse(stdout);
-	};
-	await json("start", "--no-profile");
-	return { cacheDir, json, baseUrl: await serveFixtures(t) };
-}
+import { test } from "node:test";
+import { runCli, runScript, serviceRequest, startBrowsing } from "./support.ts";
 
 test("commands use the selected tab, and never guess after it closes", async (t) => {
 	const { cacheDir, json, baseUrl } = await startBrowsing(t);

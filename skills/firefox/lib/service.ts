@@ -9,7 +9,7 @@ import { CACHE_DIR } from "./cache.ts";
 import { loadAndExtractContent } from "./content.ts";
 import { prepareProfile } from "./firefox.ts";
 import { handleInteractiveRequest } from "./interactive.js";
-import { FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
+import { FirefoxError, FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
 import type { PingResult, ServiceKind, SessionProfile } from "./protocol.ts";
 
 function positiveInteger(value: string | undefined, fallback: number) {
@@ -143,7 +143,7 @@ function ping(): PingResult {
 }
 
 // The remaining JS commands do not have typed parameters yet.
-async function dispatch(method: string, params: any): Promise<unknown> {
+async function dispatch(method: string, params: any, clientSignal: AbortSignal): Promise<unknown> {
 	if (method === "stop") {
 		await shutdown();
 		return { stopped: true };
@@ -159,16 +159,25 @@ async function dispatch(method: string, params: any): Promise<unknown> {
 		return handleContentRequest(params);
 	}
 
-	const job = interactiveQueue.then(() => browsing.handles(method)
-		? browsing[method](params)
-		: handleInteractiveRequest(browsing, method, params));
+	if (method === "pick" && headless) {
+		throw new FirefoxError("pick needs a visible Firefox, but this session is headless. Run `firefox snapshot` instead.");
+	}
+
+	const job = interactiveQueue.then(() => {
+		clientSignal.throwIfAborted();
+		return browsing.handles(method)
+			? browsing[method](params, clientSignal)
+			: handleInteractiveRequest(browsing, method, params);
+	});
 	interactiveQueue = job.catch(() => {});
 	return job;
 }
 
 function handleConnection(socket: Socket) {
+	const client = new AbortController();
 	let buffer = "";
 	socket.setEncoding("utf8");
+	socket.once("close", () => client.abort());
 	socket.on("error", (error) => console.error(error.message));
 	socket.on("data", (chunk) => {
 		buffer += chunk;
@@ -185,7 +194,7 @@ function handleConnection(socket: Socket) {
 			return;
 		}
 
-		dispatch(request.method, request.params || {})
+		dispatch(request.method, request.params || {}, client.signal)
 			.then((result) => socket.end(`${serialize({ id: request.id, ok: true, result })}\n`))
 			.catch((error) => {
 				logError(error);

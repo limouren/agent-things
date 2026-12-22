@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>Form</title>
+		<style>#tile { width: 60px; height: 40px; cursor: pointer; }</style>
+	</head>
+	<body>
+		<h1>Create <em>account</em></h1>
+		<form id="account">
+			<label for="email">Email</label>
+			<input id="email" type="email" value="a@example.com" required>
+			<label>Password <input type="password" value="hunter2"></label>
+			<label>PIN <input type="text" autocomplete="current-password" value="hunter2"></label>
+			<label><input type="checkbox" checked> Accept terms</label>
+			<label>Plan <select><option>Free</option><option selected>Team</option></select></label>
+			<label for="photo">Add photo</label>
+			<input id="photo" type="file" style="display: none">
+			<button disabled>Save</button>
+		</form>
+		<p>Status: <strong>draft</strong><span hidden> secret</span></p>
+		<p style="display: none">Not shown</p>
+		<div id="tile" title="Tile"></div>
+		<x-card></x-card>
+		<iframe title="Details" srcdoc="<button id='inner'>Inside frame</button>"></iframe>
+		<ul id="many"></ul>
+		<script>
+			document.querySelector("x-card").attachShadow({ mode: "open" }).innerHTML = "<button>In shadow</button>";
+			document.querySelector("#many").innerHTML = "<li>Item</li>".repeat(300);
+			// The page must not be able to change what a snapshot reports.
+			Element.prototype.getAttribute = () => "changed";
+			document.querySelector = () => null;
+		</script>
+	</body>
+</html>
