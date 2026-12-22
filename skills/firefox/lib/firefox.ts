@@ -28,12 +28,10 @@ const PROFILE_COPY_EXCLUDES = [
 	"favicons.sqlite",
 ];
 
-const SESSION_PREFS = `
+const PRIVACY_PREFS = `
 user_pref("identity.fxaccounts.enabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("toolkit.telemetry.enabled", false);
-// Lets focusPage move the focus from the address bar to the page.
-user_pref("dom.disable_window_flip", false);
 `;
 
 function errorCode(error: unknown) {
@@ -174,7 +172,7 @@ async function copyProfile(sourceDir: string, profileDir: string, timeoutMs: num
 	}
 }
 
-async function addSessionPrefs(profileDir: string) {
+async function addPrivacyPrefs(profileDir: string) {
 	const userJs = join(profileDir, "user.js");
 	let existing = "";
 	try {
@@ -184,7 +182,7 @@ async function addSessionPrefs(profileDir: string) {
 	}
 	// The copy can be a symlink to the user's own file, so replace it instead of writing through it.
 	await rm(userJs, { force: true });
-	await writeFile(userJs, existing + SESSION_PREFS);
+	await writeFile(userJs, existing + PRIVACY_PREFS);
 }
 
 export async function prepareProfile(
@@ -198,5 +196,5 @@ export async function prepareProfile(
 		const sourceDir = profile.type === "named" ? findNamedProfile(profile.name) : findDefaultProfile();
 		await copyProfile(sourceDir, profileDir, copyTimeoutMs);
 	}
-	await addSessionPrefs(profileDir);
+	await addPrivacyPrefs(profileDir);
 }

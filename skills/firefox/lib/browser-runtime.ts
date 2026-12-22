@@ -6,6 +6,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import puppeteer, { type Browser } from "puppeteer-core";
 import { findFirefoxLauncher } from "./firefox.ts";
 
+/**
+ * Firefox puts the focus in the address bar if it starts with its home page or "about:blank", and only the user can
+ * move it to the page. The fragment prevents this.
+ */
+const START_URL = "about:blank#session";
 const ENDPOINT_PATTERN = /^WebDriver BiDi listening on (ws:\/\/.*)$/;
 
 export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string) {
@@ -57,6 +62,7 @@ export async function launchFirefox({ headless, profileDir }: { headless: boolea
 		"--remote-debugging-port=0",
 		"--profile",
 		profileDir,
+		START_URL,
 	];
 	const proc = spawn(launcher.command, args, {
 		stdio: ["ignore", "pipe", "pipe"],

@@ -106,7 +106,7 @@ Identify an element with a reference from `snapshot` or `pick`, or with `css=SEL
 - Output and errors do not show the text of `fill` and `type`.
 - `drag` needs both elements in the same frame and in the window at the same time.
 
-If the page does not have the focus, an action shows its tab first.
+If the page does not have the focus, an action shows its tab first. `fill`, `type` and `key` fail if the focus stays outside the page, for example because the user clicked the address bar. Ask the user to click in the page, or open the URL with `--new`.
 
 If an action opens a dialog, the command ends and shows the message. Close the dialog in Firefox before you use more actions in that tab.
 

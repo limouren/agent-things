@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ElementHandle, Frame, Keyboard, KeyInput, Page } from "puppeteer-core";
 import { FirefoxError } from "./ipc.ts";
 import { callIsolated, childFrame, frameInput, handleNode, type PageResult, type RemoteNode } from "./isolated-page.ts";
@@ -136,15 +137,26 @@ function rejectProblem({ name }: ActionTarget, data: { problem?: string }) {
 	if (data.problem) throw new FirefoxError(`${name} ${data.problem}`);
 }
 
+async function hasFocus(page: Page): Promise<boolean> {
+	return (await callIsolated(page.mainFrame(), () => [JSON.stringify(document.hasFocus())])).data;
+}
+
+export async function showPage(page: Page) {
+	if (!await hasFocus(page)) await page.bringToFront();
+}
+
 /** Without the focus, a page gets no focus events, and Firefox ignores typing in rich text editors. */
-export async function focusPage(page: Page) {
-	const { data: hasFocus } = await callIsolated(page.mainFrame(), () => [JSON.stringify(document.hasFocus())]);
-	if (hasFocus) return;
-	await page.bringToFront();
-	await callIsolated(page.mainFrame(), () => {
-		window.focus();
-		return ["null"];
-	});
+async function requireFocus(page: Page) {
+	const deadline = Date.now() + 1_000;
+	while (!await hasFocus(page)) {
+		if (Date.now() > deadline) {
+			throw new FirefoxError(
+				"Cannot type, because the focus is outside the page, for example in the address bar. "
+				+ "Click in the page in Firefox, or use `firefox open URL --new` to continue in a new tab.",
+			);
+		}
+		await sleep(50);
+	}
 }
 
 async function reachablePoint(target: ActionTarget, { mayScroll = true } = {}): Promise<Point> {
@@ -228,6 +240,7 @@ async function press(keyboard: Keyboard, modifiers: KeyInput[], key: KeyInput) {
 
 /** With `replace`, the text replaces the current value. Otherwise it goes to the insertion point. */
 export async function enterText(page: Page, target: ActionTarget, value: string, { replace }: { replace: boolean }) {
+	await requireFocus(page);
 	const text = value.replace(/\r\n?/g, "\n");
 	const { data } = await callIsolated(target.frame, prepareText, target.node, text, replace);
 	rejectProblem(target, data);
@@ -263,6 +276,7 @@ async function focusedFrame(page: Page) {
 
 /** Presses a key such as "Enter" or "Control+Shift+a", in the element or else where the focus is. */
 export async function pressKey(page: Page, combination: string, target?: ActionTarget) {
+	await requireFocus(page);
 	const [, modifiers, key] = /^((?:(?:Alt|Control|Meta|Shift)\+)*)(.+)$/s.exec(combination)!;
 	if (target) {
 		const { data: isFocused } = await callIsolated(target.frame, (element: Element) => {

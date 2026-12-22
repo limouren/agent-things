@@ -10,9 +10,9 @@ import {
 	clickElement,
 	dragElement,
 	enterText,
-	focusPage,
 	hoverElement,
 	pressKey,
+	showPage,
 	uploadFile,
 } from "./interactions.ts";
 import { FirefoxError } from "./ipc.ts";
@@ -224,7 +224,7 @@ export class BrowsingSession implements BrowsingHandlers {
 		const { promise: dialogOpened, resolve: onDialog } = Promise.withResolvers<Dialog>();
 		page.once("dialog", onDialog);
 		this.#blockedPages.add(page);
-		const acting = focusPage(page)
+		const acting = showPage(page)
 			.then(() => action(page))
 			.then(() => undefined)
 			.finally(() => this.#blockedPages.delete(page));
