@@ -1,0 +1,220 @@
+import type { ChildProcess } from "node:child_process";
+import { chmod, rm } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import { join } from "node:path";
+import type { Browser } from "puppeteer-core";
+import { launchFirefox, stopFirefox, withTimeout } from "./browser-runtime.ts";
+import { CACHE_DIR } from "./cache.ts";
+import { extractPageContent } from "./content.js";
+import { prepareProfile } from "./firefox.ts";
+import { handleInteractiveRequest } from "./interactive.js";
+import { FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
+import type { PingResult, ServiceKind, SessionProfile } from "./protocol.ts";
+
+function positiveInteger(value: string | undefined, fallback: number) {
+	const parsed = Number(value);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function serialize(value: unknown) {
+	return JSON.stringify(value, (_key, item) => typeof item === "bigint" ? item.toString() : item);
+}
+
+class Semaphore {
+	#available: number;
+	#waiting: (() => void)[] = [];
+
+	constructor(limit: number) {
+		this.#available = limit;
+	}
+
+	async acquire() {
+		if (this.#available > 0) {
+			this.#available -= 1;
+			return;
+		}
+		await new Promise<void>((resolve) => this.#waiting.push(resolve));
+	}
+
+	release() {
+		const next = this.#waiting.shift();
+		if (next) next();
+		else this.#available += 1;
+	}
+}
+
+const kind = process.argv[2] as ServiceKind;
+const profile: SessionProfile = JSON.parse(process.argv[3]);
+const idleMs = positiveInteger(process.env.FIREFOX_CONTENT_IDLE_MS, 60_000);
+const contentConcurrency = positiveInteger(process.env.FIREFOX_CONTENT_CONCURRENCY, 4);
+const contentTimeoutMs = positiveInteger(process.env.FIREFOX_CONTENT_TIMEOUT_MS, 60_000);
+const maskWebDriver = process.env.FIREFOX_MASK_WEBDRIVER === "1";
+const socketPath = serviceSocketPath(kind);
+const profileDir = join(CACHE_DIR, `${kind}-profile`);
+
+let browser: Browser;
+let firefoxProc: ChildProcess;
+let headless: boolean;
+let server: Server | undefined;
+let stopping: Promise<void> | undefined;
+let idleTimer: NodeJS.Timeout | undefined;
+let activeContentRequests = 0;
+let interactiveQueue: Promise<unknown> = Promise.resolve();
+const contentSlots = new Semaphore(contentConcurrency);
+
+function logError(error: unknown) {
+	console.error(error instanceof Error ? error.stack : error);
+}
+
+async function closeSession() {
+	// Firefox can still be starting. The startup handler reports a startup error.
+	await startup.catch(() => {});
+	clearTimeout(idleTimer);
+	await stopFirefox({ browser, proc: firefoxProc });
+	// Firefox child processes can write for a moment after the main process exits.
+	await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
+function shutdown(exitCode = 0) {
+	if (!stopping) {
+		// The socket stays open until cleanup ends, so that a new session cannot start too early.
+		stopping = closeSession()
+			.catch((error) => {
+				logError(error);
+				exitCode = 1;
+				throw error;
+			})
+			.finally(() => {
+				if (!server?.listening) process.exit(exitCode);
+				// Open connections still need their replies, but a silent client must not block the exit.
+				server.close(() => process.exit(exitCode));
+				setTimeout(() => process.exit(exitCode), 1_000);
+			});
+		stopping.catch(() => {});
+	}
+	return stopping;
+}
+
+function scheduleContentShutdown() {
+	clearTimeout(idleTimer);
+	if (kind !== "content" || activeContentRequests > 0) return;
+	idleTimer = setTimeout(() => shutdown(), idleMs);
+}
+
+async function handleContentRequest(params: { url: string }) {
+	activeContentRequests += 1;
+	clearTimeout(idleTimer);
+	await contentSlots.acquire();
+	let context;
+	try {
+		context = await browser.createBrowserContext();
+		const page = await context.newPage();
+		return await withTimeout(
+			extractPageContent(page, params.url),
+			contentTimeoutMs,
+			"Content extraction",
+		);
+	} finally {
+		try { await context?.close(); } catch {}
+		contentSlots.release();
+		activeContentRequests -= 1;
+		scheduleContentShutdown();
+	}
+}
+
+function ping(): PingResult {
+	return {
+		kind,
+		profile,
+		pid: process.pid,
+		firefoxPid: firefoxProc.pid!,
+		headless,
+		activeRequests: kind === "content" ? activeContentRequests : undefined,
+	};
+}
+
+// The remaining JS commands do not have typed parameters yet.
+async function dispatch(method: string, params: any): Promise<unknown> {
+	if (method === "stop") {
+		await shutdown();
+		return { stopped: true };
+	}
+	if (stopping) {
+		await stopping;
+		throw new FirefoxUnavailableError(kind);
+	}
+	if (method === "ping") return ping();
+
+	if (kind === "content") {
+		if (method !== "extract") throw new Error(`Unknown content method: ${method}`);
+		return handleContentRequest(params);
+	}
+
+	const job = interactiveQueue.then(() => handleInteractiveRequest(browser, method, params, { maskWebDriver }));
+	interactiveQueue = job.catch(() => {});
+	return job;
+}
+
+function handleConnection(socket: Socket) {
+	let buffer = "";
+	socket.setEncoding("utf8");
+	socket.on("error", (error) => console.error(error.message));
+	socket.on("data", (chunk) => {
+		buffer += chunk;
+		const newline = buffer.indexOf("\n");
+		if (newline === -1) return;
+		socket.removeAllListeners("data");
+
+		let request: { id: string; method: string; params?: unknown };
+		try {
+			request = JSON.parse(buffer.slice(0, newline));
+		} catch (error) {
+			const { name, message } = error as SyntaxError;
+			socket.end(`${serialize({ ok: false, error: { name, message } })}\n`);
+			return;
+		}
+
+		dispatch(request.method, request.params || {})
+			.then((result) => socket.end(`${serialize({ id: request.id, ok: true, result })}\n`))
+			.catch((error) => {
+				logError(error);
+				socket.end(`${serialize({
+					id: request.id,
+					ok: false,
+					error: { name: error.name, message: error.message },
+				})}\n`);
+			});
+	});
+}
+
+async function start() {
+	await prepareProfile(profileDir, profile);
+	({ browser, proc: firefoxProc, headless } = await launchFirefox({
+		headless: kind === "content",
+		profileDir,
+	}));
+	firefoxProc.once("exit", () => shutdown());
+
+	const listener = createServer(handleConnection);
+	await new Promise<void>((resolve, reject) => {
+		listener.once("error", reject);
+		listener.listen(socketPath, resolve);
+	});
+	server = listener;
+	server.on("error", fail);
+	if (process.platform !== "win32") await chmod(socketPath, 0o600);
+	scheduleContentShutdown();
+}
+
+function fail(error: unknown) {
+	logError(error);
+	shutdown(1);
+}
+
+process.on("SIGINT", () => shutdown());
+process.on("SIGTERM", () => shutdown());
+process.on("uncaughtException", fail);
+process.on("unhandledRejection", fail);
+
+const startup = start();
+startup.catch(fail);

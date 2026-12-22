@@ -1,0 +1,190 @@
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import Database from "better-sqlite3";
+import { FirefoxError } from "./ipc.ts";
+import type { SessionProfile } from "./protocol.ts";
+
+const FLATPAK_APP_ID = "org.mozilla.firefox";
+const RSYNC_SOURCE_FILES_VANISHED = 24;
+
+const PROFILE_COPY_EXCLUDES = [
+	".parentlock",
+	"lock",
+	"crashes",
+	"datareporting",
+	"cache2",
+	"startupCache",
+	"thumbnails",
+	"safebrowsing",
+	"sessionstore*",
+	"sessionCheckpoints.json",
+	"*.sqlite-wal",
+	"*.sqlite-shm",
+	"favicons.sqlite",
+];
+
+const PRIVACY_PREFS = `
+user_pref("identity.fxaccounts.enabled", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("toolkit.telemetry.enabled", false);
+`;
+
+function errorCode(error: unknown) {
+	return (error as NodeJS.ErrnoException).code;
+}
+
+export function getProfilesDir() {
+	const home = homedir();
+	switch (process.platform) {
+		case "darwin":
+			return join(home, "Library", "Application Support", "Firefox");
+		case "win32":
+			return join(process.env.APPDATA || "", "Mozilla", "Firefox");
+		default: {
+			// Native Firefox first, then Flatpak. Newer Firefox uses the XDG config layout.
+			const flatpakHome = join(home, ".var", "app", FLATPAK_APP_ID);
+			const candidates = [
+				join(home, ".mozilla", "firefox"),
+				join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "mozilla", "firefox"),
+				join(flatpakHome, "config", "mozilla", "firefox"),
+				join(flatpakHome, ".mozilla", "firefox"),
+			];
+			return candidates.find((dir) => existsSync(join(dir, "profiles.ini"))) || candidates[0];
+		}
+	}
+}
+
+function findNativeFirefox() {
+	const env = process.env;
+	const candidates: Partial<Record<NodeJS.Platform, string[]>> = {
+		darwin: [
+			"/Applications/Firefox.app/Contents/MacOS/firefox",
+			join(homedir(), "Applications/Firefox.app/Contents/MacOS/firefox"),
+		],
+		linux: [
+			"/usr/bin/firefox",
+			"/usr/bin/firefox-esr",
+			"/snap/bin/firefox",
+			...(env.PATH || "").split(delimiter).filter(Boolean).map((dir) => join(dir, "firefox")),
+		],
+		win32: [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA]
+			.map((dir) => join(dir || "", "Mozilla Firefox", "firefox.exe")),
+	};
+	return candidates[process.platform]?.find((path) => existsSync(path));
+}
+
+function flatpakFirefoxIsInstalled() {
+	return spawnSync("flatpak", ["info", "--show-ref", FLATPAK_APP_ID], { stdio: "ignore" }).status === 0;
+}
+
+/** Returned `args` come before Firefox's own arguments. */
+export function findFirefoxLauncher(profileDir: string) {
+	const command = findNativeFirefox();
+	if (command) return { command, args: [] };
+	if (process.platform === "linux" && flatpakFirefoxIsInstalled()) {
+		// The sandbox cannot see the private profile unless we grant access to it.
+		return { command: "flatpak", args: ["run", `--filesystem=${profileDir}`, FLATPAK_APP_ID] };
+	}
+	throw new FirefoxError(`Could not find Firefox (native or Flatpak ${FLATPAK_APP_ID})`);
+}
+
+function findDefaultProfile() {
+	const profilesDir = getProfilesDir();
+	const iniPath = join(profilesDir, "profiles.ini");
+	if (existsSync(iniPath)) {
+		const ini = readFileSync(iniPath, "utf8");
+
+		// The Install section names the profile that this Firefox installation uses.
+		const installDefault = ini.match(/\[Install[^\]]*\][\s\S]*?Default=(.+)/)?.[1];
+		if (installDefault) {
+			const path = resolve(profilesDir, installDefault.trim());
+			if (existsSync(path)) return path;
+		}
+
+		for (const section of ini.split(/\[Profile\d+\]/)) {
+			const path = section.includes("Default=1") && section.match(/Path=(.+)/)?.[1];
+			if (path) return resolve(profilesDir, path.trim());
+		}
+	}
+	throw new FirefoxError("Could not find a default Firefox profile. Use --no-profile for a clean session.");
+}
+
+/** Read display names from the Profile Groups databases of the Firefox Profiles feature. */
+function listNamedProfiles() {
+	const profilesDir = getProfilesDir();
+	const groupsDir = join(profilesDir, "Profile Groups");
+	if (!existsSync(groupsDir)) return [];
+
+	return readdirSync(groupsDir)
+		.filter((file) => file.endsWith(".sqlite"))
+		.flatMap((file) => {
+			let db: Database.Database | undefined;
+			try {
+				db = new Database(join(groupsDir, file), { readonly: true });
+				return db.prepare<[], { name: string; path: string }>("SELECT name, path FROM Profiles").all();
+			} catch (error) {
+				// Other databases here can be locked or have no Profiles table.
+				if (error instanceof Database.SqliteError) return [];
+				throw error;
+			} finally {
+				db?.close();
+			}
+		})
+		.map(({ name, path }) => ({ name, path: resolve(profilesDir, path) }))
+		.filter(({ path }) => existsSync(path));
+}
+
+function findNamedProfile(name: string) {
+	const profiles = listNamedProfiles();
+	const matches = profiles.filter((profile) => profile.name === name);
+	if (matches.length === 0) {
+		const names = profiles.map((profile) => profile.name).join(", ");
+		throw new FirefoxError(
+			`Could not find Firefox profile named "${name}".${names && ` Available profiles: ${names}`}`,
+		);
+	}
+	if (matches.length > 1) {
+		console.error(`⚠ Found ${matches.length} profiles named "${name}", using the first one (${matches[0].path})`);
+	}
+	return matches[0].path;
+}
+
+async function copyProfile(sourceDir: string, profileDir: string) {
+	const excludes = PROFILE_COPY_EXCLUDES.map((pattern) => `--exclude=${pattern}`);
+	try {
+		// Do not copy permissions (-p): profileDir must stay private when the source is not.
+		await promisify(execFile)("rsync", ["-rlt", ...excludes, `${sourceDir}/`, `${profileDir}/`]);
+	} catch (error) {
+		const { code, message, stderr } = error as Error & { code?: number | string; stderr?: string };
+		// A running Firefox can delete temporary files during the copy.
+		if (code === RSYNC_SOURCE_FILES_VANISHED) return;
+		throw new FirefoxError(`Could not copy the Firefox profile: ${stderr?.trim() || message}`, { cause: error });
+	}
+}
+
+async function addPrivacyPrefs(profileDir: string) {
+	const userJs = join(profileDir, "user.js");
+	let existing = "";
+	try {
+		existing = await readFile(userJs, "utf8");
+	} catch (error) {
+		if (errorCode(error) !== "ENOENT") throw error;
+	}
+	// The copy can be a symlink to the user's own file, so replace it instead of writing through it.
+	await rm(userJs, { force: true });
+	await writeFile(userJs, existing + PRIVACY_PREFS);
+}
+
+export async function prepareProfile(profileDir: string, profile: SessionProfile) {
+	await rm(profileDir, { recursive: true, force: true });
+	await mkdir(profileDir, { recursive: true, mode: 0o700 });
+	if (profile.type !== "clean") {
+		const sourceDir = profile.type === "named" ? findNamedProfile(profile.name) : findDefaultProfile();
+		await copyProfile(sourceDir, profileDir);
+	}
+	await addPrivacyPrefs(profileDir);
+}

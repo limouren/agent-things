@@ -4,6 +4,7 @@
 		"module": "NodeNext",
 		"types": ["node"],
 		"strict": true,
+		"allowJs": true,
 		"noEmit": true,
 		"erasableSyntaxOnly": true,
 		"verbatimModuleSyntax": true,

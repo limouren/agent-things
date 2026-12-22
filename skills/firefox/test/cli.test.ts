@@ -1,30 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-
-const CLI_PATH = fileURLToPath(new URL("../firefox", import.meta.url));
-
-async function isolatedCache(t: TestContext) {
-	const cacheDir = await mkdtemp(join(tmpdir(), "ff-"));
-	t.after(() => rm(cacheDir, { recursive: true, force: true }));
-	return cacheDir;
-}
-
-function runCli(cacheDir: string, ...args: string[]) {
-	return new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve) => {
-		const child = execFile(
-			process.execPath,
-			[CLI_PATH, ...args],
-			{ env: { ...process.env, FIREFOX_SKILL_CACHE: cacheDir }, timeout: 10_000 },
-			(_error, stdout, stderr) => resolve({ exitCode: child.exitCode, stdout, stderr }),
-		);
-	});
-}
+import { promisify } from "node:util";
+import { isolatedCache, runCli } from "./support.ts";
 
 async function serveReply(t: TestContext, cacheDir: string, reply: string) {
 	const runtimeDir = join(cacheDir, "runtime");
@@ -37,7 +19,7 @@ async function serveReply(t: TestContext, cacheDir: string, reply: string) {
 test("help lists commands by group", async (t) => {
 	const { exitCode, stdout } = await runCli(await isolatedCache(t), "--help");
 	assert.equal(exitCode, 0);
-	assert.match(stdout, /Session:\n\s+status/);
+	assert.match(stdout, /Session:\n\s+start .*\n(?:\s+.*\n)*\s+status .*\n\s+stop /);
 });
 
 test("an unknown command fails with one error on stderr", async (t) => {
@@ -65,12 +47,18 @@ test("status succeeds when Firefox is stopped", async (t) => {
 
 test("status reports a running service", async (t) => {
 	const cacheDir = await isolatedCache(t);
-	const result = { kind: "interactive", pid: 10, firefoxPid: 11, headless: true };
+	const result = { kind: "interactive", profile: { type: "clean" }, pid: 10, firefoxPid: 11, headless: true };
 	await serveReply(t, cacheDir, `${JSON.stringify({ id: "1", ok: true, result })}\n`);
 
 	const { exitCode, stdout } = await runCli(cacheDir, "status", "--json");
 	assert.equal(exitCode, 0);
-	assert.deepEqual(JSON.parse(stdout), { status: "running", pid: 10, firefoxPid: 11, headless: true });
+	assert.deepEqual(JSON.parse(stdout), {
+		status: "running",
+		profile: { type: "clean" },
+		pid: 10,
+		firefoxPid: 11,
+		headless: true,
+	});
 });
 
 test("status does not report a failing service as stopped", async (t) => {
@@ -82,4 +70,61 @@ test("status does not report a failing service as stopped", async (t) => {
 	assert.equal(exitCode, 1);
 	assert.equal(stdout, "");
 	assert.deepEqual(JSON.parse(stderr), { error });
+});
+
+test("start does not reuse a session with a different profile", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	const result = { kind: "interactive", profile: { type: "default" }, pid: 10, firefoxPid: 11, headless: false };
+	await serveReply(t, cacheDir, `${JSON.stringify({ id: "1", ok: true, result })}\n`);
+
+	for (const options of [["--no-profile"], ["--profile", "Work"]]) {
+		const { exitCode, stderr } = await runCli(cacheDir, "start", ...options);
+		assert.equal(exitCode, 1);
+		assert.match(stderr, /already running with a copy of the default profile, not .*firefox stop/);
+	}
+
+	const same = await runCli(cacheDir, "start", "--json");
+	assert.equal(same.exitCode, 0);
+	assert.equal(JSON.parse(same.stdout).started, false);
+});
+
+test("start rejects --profile with --no-profile", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	for (const options of [["--profile", "Work", "--no-profile"], ["--no-profile", "--profile", "Work"]]) {
+		const { exitCode, stderr } = await runCli(cacheDir, "start", ...options);
+		assert.equal(exitCode, 1);
+		assert.match(stderr, /cannot be used with/);
+	}
+});
+
+test("start does not replace a service that fails to answer", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	await serveReply(t, cacheDir, "not JSON\n");
+
+	const { exitCode, stderr } = await runCli(cacheDir, "start", "--no-profile");
+	assert.equal(exitCode, 1);
+	assert.match(stderr, /Invalid response from Firefox/);
+	assert.equal(existsSync(join(cacheDir, "runtime", "interactive.sock")), true);
+});
+
+test("a failed start reports the cause and leaves no profile", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	const { exitCode, stderr } = await runCli(cacheDir, "start");
+	assert.equal(exitCode, 1);
+	assert.match(stderr, /^✗ Could not find a default Firefox profile\. Use --no-profile/);
+	assert.equal(existsSync(join(cacheDir, "interactive-profile")), false);
+});
+
+test("the Windows pipe name depends on the cache directory", async (t) => {
+	const script = `
+		Object.defineProperty(process, "platform", { value: "win32" });
+		const { serviceSocketPath } = await import(${JSON.stringify(new URL("../lib/ipc.ts", import.meta.url))});
+		console.log(serviceSocketPath("interactive"));
+	`;
+	const pipeName = async (cacheDir: string) => (await promisify(execFile)(
+		process.execPath,
+		["--input-type=module", "--eval", script],
+		{ env: { ...process.env, FIREFOX_SKILL_CACHE: cacheDir } },
+	)).stdout;
+	assert.notEqual(await pipeName(await isolatedCache(t)), await pipeName(await isolatedCache(t)));
 });

@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { CACHE_DIR } from "./cache.ts";
 import type {
@@ -12,27 +13,26 @@ import type {
 	ServiceMethods,
 	ServiceRequest,
 	ServiceResponse,
+	SessionProfile,
 } from "./protocol.ts";
 
 const RUNTIME_DIR = join(CACHE_DIR, "runtime");
-const SERVICE_PATH = fileURLToPath(new URL("../firefox-service.js", import.meta.url));
+const SERVICE_PATH = fileURLToPath(new URL("./service.ts", import.meta.url));
 
 function firefoxName(kind: ServiceKind) {
 	return kind === "interactive" ? "Interactive Firefox" : "Headless Firefox";
 }
 
-function sleep(ms: number) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export function serviceSocketPath(kind: ServiceKind) {
 	if (process.platform === "win32") {
-		return `\\\\.\\pipe\\chima-firefox-${kind}-${process.env.USERNAME || "user"}`;
+		// Pipe names are global, so the name must identify the cache directory.
+		const cacheId = createHash("sha256").update(CACHE_DIR).digest("hex").slice(0, 16);
+		return `\\\\.\\pipe\\chima-firefox-${kind}-${cacheId}`;
 	}
 	return join(RUNTIME_DIR, `${kind}.sock`);
 }
 
-export async function prepareRuntimeDir() {
+async function prepareRuntimeDir() {
 	await mkdir(RUNTIME_DIR, { recursive: true, mode: 0o700 });
 }
 
@@ -48,7 +48,7 @@ export class FirefoxError extends Error {
 export class FirefoxUnavailableError extends FirefoxError {
 	override name = "FirefoxUnavailableError";
 
-	constructor(kind: ServiceKind, cause: Error) {
+	constructor(kind: ServiceKind, cause?: Error) {
 		super(`${firefoxName(kind)} is unavailable`, { cause });
 	}
 }
@@ -110,6 +110,8 @@ export function request<M extends ServiceMethod>(
 			if (response.ok) {
 				const { result } = response;
 				settle(() => resolve(result));
+			} else if (response.error?.name === "FirefoxUnavailableError") {
+				fail(new FirefoxUnavailableError(kind));
 			} else {
 				const error = new FirefoxError(response.error?.message || "Firefox request failed");
 				error.name = response.error?.name || "Error";
@@ -123,12 +125,14 @@ export function request<M extends ServiceMethod>(
 	});
 }
 
-async function firefoxIsReady(kind: ServiceKind) {
+/** Returns undefined only if no service is running. A service that does not respond correctly is an error. */
+export async function pingFirefox(kind: ServiceKind) {
 	try {
-		await request(kind, "ping", {}, { timeoutMs: 500 });
-		return true;
-	} catch {
-		return false;
+		// A service that is stopping replies after its cleanup, which can take several seconds.
+		return await request(kind, "ping", {}, { timeoutMs: 20_000 });
+	} catch (error) {
+		if (error instanceof FirefoxUnavailableError) return undefined;
+		throw error;
 	}
 }
 
@@ -186,54 +190,45 @@ async function acquireStartLock(kind: ServiceKind, timeoutMs = 60_000) {
 	}
 }
 
+async function startupFailure(kind: ServiceKind, logPath: string) {
+	const log = await readFile(logPath, "utf8");
+	const detail = log.match(/^\w*Error(?: \[\w+\])?: (.+)/m)?.[1];
+	return new FirefoxError(detail || `${firefoxName(kind)} failed to start; see ${logPath}`);
+}
+
+async function startService(kind: ServiceKind, profile: SessionProfile) {
+	if (process.platform !== "win32") await rm(serviceSocketPath(kind), { force: true });
+
+	const logPath = join(RUNTIME_DIR, `${kind}.log`);
+	const log = await open(logPath, "w", 0o600);
+	const child = spawn(process.execPath, [SERVICE_PATH, kind, JSON.stringify(profile)], {
+		detached: true,
+		stdio: ["ignore", log.fd, log.fd],
+	});
+	child.unref();
+	await log.close();
+
+	// The service limits its own startup time and removes the private profile before it exits.
+	while (child.exitCode === null && child.signalCode === null) {
+		const running = await pingFirefox(kind);
+		if (running) return running;
+		await sleep(100);
+	}
+	throw await startupFailure(kind, logPath);
+}
+
 export async function ensureFirefox(
 	kind: ServiceKind,
-	serviceArgs: string[] = [],
+	profile: SessionProfile = { type: "clean" },
 ): Promise<PingResult & { started: boolean }> {
-	if (await firefoxIsReady(kind)) {
-		return { ...await request(kind, "ping", {}, { timeoutMs: 1_000 }), started: false };
-	}
+	const running = await pingFirefox(kind);
+	if (running) return { ...running, started: false };
 
 	const release = await acquireStartLock(kind);
 	try {
-		if (await firefoxIsReady(kind)) {
-			return { ...await request(kind, "ping", {}, { timeoutMs: 1_000 }), started: false };
-		}
-
-		await prepareRuntimeDir();
-		if (process.platform !== "win32") {
-			try { await unlink(serviceSocketPath(kind)); } catch (error) {
-				if (errorCode(error) !== "ENOENT") throw error;
-			}
-		}
-
-		const logPath = join(RUNTIME_DIR, `${kind}.log`);
-		const log = await open(logPath, "w");
-		const child = spawn(process.execPath, [SERVICE_PATH, kind, ...serviceArgs], {
-			detached: true,
-			stdio: ["ignore", log.fd, log.fd],
-		});
-		child.unref();
-		await log.close();
-
-		const deadline = Date.now() + 60_000;
-		while (Date.now() < deadline) {
-			if (await firefoxIsReady(kind)) {
-				return { ...await request(kind, "ping", {}, { timeoutMs: 1_000 }), started: true };
-			}
-			if (child.exitCode !== null) {
-				let detail;
-				try {
-					detail = (await readFile(logPath, "utf8"))
-						.split("\n")
-						.find((line) => line.startsWith("Error:"))
-						?.replace(/^Error:\s*/, "");
-				} catch {}
-				throw new FirefoxError(detail || `${firefoxName(kind)} failed to start; see ${logPath}`);
-			}
-			await sleep(100);
-		}
-		throw new FirefoxError(`Timed out starting ${firefoxName(kind)}; see ${logPath}`);
+		const startedByOther = await pingFirefox(kind);
+		if (startedByOther) return { ...startedByOther, started: false };
+		return { ...await startService(kind, profile), started: true };
 	} finally {
 		await release();
 	}

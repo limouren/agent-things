@@ -1,30 +1,91 @@
-import type { Command } from "commander";
-import { FirefoxUnavailableError, request } from "./ipc.ts";
+import { isDeepStrictEqual } from "node:util";
+import { type Command, Option } from "commander";
+import { ensureFirefox, FirefoxError, FirefoxUnavailableError, pingFirefox, request } from "./ipc.ts";
 import { printResult } from "./output.ts";
+import type { PingResult, SessionProfile } from "./protocol.ts";
 
-type SessionStatus =
-	| { status: "stopped" }
-	| { status: "running"; pid: number; firefoxPid: number; headless: boolean };
+function runningSession({ profile, headless, pid, firefoxPid }: PingResult) {
+	return { status: "running" as const, profile, headless, pid, firefoxPid };
+}
 
-async function sessionStatus(): Promise<SessionStatus> {
+type RunningSession = ReturnType<typeof runningSession>;
+
+function describeProfile(profile: SessionProfile) {
+	switch (profile.type) {
+		case "default": return "a copy of the default profile";
+		case "named": return `a copy of profile "${profile.name}"`;
+		case "clean": return "a clean profile";
+	}
+}
+
+function describeSession({ profile, headless, firefoxPid }: RunningSession) {
+	const mode = headless ? ", headless because no display was found" : "";
+	return `with ${describeProfile(profile)}${mode} (PID ${firefoxPid})`;
+}
+
+async function startSession(profile: SessionProfile) {
+	const { started, ...session } = await ensureFirefox("interactive", profile);
+	if (!isDeepStrictEqual(session.profile, profile)) {
+		throw new FirefoxError(
+			`Firefox is already running with ${describeProfile(session.profile)}, not ${describeProfile(profile)}. `
+			+ "Use the running session, or run `firefox stop` first.",
+		);
+	}
+	return { ...runningSession(session), started };
+}
+
+async function sessionStatus() {
+	const session = await pingFirefox("interactive");
+	return session ? runningSession(session) : { status: "stopped" as const };
+}
+
+async function stopSession() {
 	try {
-		const { pid, firefoxPid, headless } = await request("interactive", "ping", {}, { timeoutMs: 5_000 });
-		return { status: "running", pid, firefoxPid, headless };
+		await request("interactive", "stop", {}, { timeoutMs: 30_000 });
+		return { status: "stopped", wasRunning: true };
 	} catch (error) {
-		if (error instanceof FirefoxUnavailableError) return { status: "stopped" };
+		if (error instanceof FirefoxUnavailableError) return { status: "stopped", wasRunning: false };
 		throw error;
 	}
 }
 
-function formatStatus(session: SessionStatus) {
-	if (session.status === "stopped") return "Firefox is stopped";
-	return `Firefox is running${session.headless ? " headless" : ""} (PID ${session.firefoxPid})`;
-}
-
 export function addSessionCommands(program: Command) {
+	const cleanOption = new Option("--no-profile", "use a clean profile").conflicts("profile");
+	// Commander reads "--no-profile" as "profile = false", which would hide a conflict with --profile.
+	cleanOption.negate = false;
+
 	program.commandsGroup("Session:");
+	program
+		.command("start")
+		.description("start the shared Firefox session with a private copy of the default profile")
+		.option("--profile <name>", "copy the profile with this name instead")
+		.addOption(cleanOption)
+		.action(async ({ profile: name, noProfile }: { profile?: string; noProfile?: boolean }) => {
+			const profile: SessionProfile = noProfile
+				? { type: "clean" }
+				: name === undefined ? { type: "default" } : { type: "named", name };
+			printResult(
+				await startSession(profile),
+				(session) => `✓ Firefox ${session.started ? "started" : "is already running"} ${describeSession(session)}`,
+				program.opts(),
+			);
+		});
 	program
 		.command("status")
 		.description("show whether the shared Firefox session is running")
-		.action(async () => printResult(await sessionStatus(), formatStatus, program.opts()));
+		.action(async () => printResult(
+			await sessionStatus(),
+			(session) => session.status === "stopped"
+				? "Firefox is stopped"
+				: `Firefox is running ${describeSession(session)}`,
+			program.opts(),
+		));
+	program
+		.command("stop")
+		.description("stop the shared Firefox session and delete its private profile")
+		.action(async () => printResult(
+			await stopSession(),
+			({ wasRunning }) => wasRunning ? "✓ Firefox stopped" : "Firefox is not running",
+			program.opts(),
+		));
 }

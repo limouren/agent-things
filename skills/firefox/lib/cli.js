@@ -24,7 +24,7 @@ export async function interactiveRequest(method, params = {}, options = {}) {
 		return await request("interactive", method, params, options);
 	} catch (error) {
 		if (error instanceof FirefoxUnavailableError) {
-			console.error("✗ Firefox is not running. Run firefox-start.js first.");
+			console.error("✗ Firefox is not running. Run `firefox start` first.");
 		} else {
 			console.error(`✗ ${error.message}`);
 		}

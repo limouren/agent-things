@@ -19,13 +19,14 @@ npm install
 ## Interactive Firefox
 
 ```bash
-{baseDir}/firefox-start.js                  # Copy the default Firefox profile
-{baseDir}/firefox-start.js --profile Work   # Copy a named profile
-{baseDir}/firefox-start.js --no-profile     # Start with a clean profile
-{baseDir}/firefox-stop.js                   # Stop Firefox
+{baseDir}/firefox start                  # Copy the default Firefox profile
+{baseDir}/firefox start --profile Work   # Copy a named profile
+{baseDir}/firefox start --no-profile     # Start with a clean profile
+{baseDir}/firefox status                 # Show the profile, display mode and process
+{baseDir}/firefox stop                   # Stop Firefox and delete the private profile copy
 ```
 
-Firefox stays running and processes browser operations in order. Commands report an error if it has not been started.
+Firefox stays running and processes browser operations in order. Commands report an error if it has not been started. `start` fails if Firefox is already running with a different profile. Use the running session, or stop it first.
 
 On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla.firefox`. If `DISPLAY` and `WAYLAND_DISPLAY` are both unset, the interactive Firefox starts headless, and `firefox-pick.js` cannot be used.
 

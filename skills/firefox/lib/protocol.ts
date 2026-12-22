@@ -1,7 +1,13 @@
 export type ServiceKind = "interactive" | "content";
 
+export type SessionProfile =
+	| { type: "default" }
+	| { type: "named"; name: string }
+	| { type: "clean" };
+
 export interface PingResult {
 	kind: ServiceKind;
+	profile: SessionProfile;
 	pid: number;
 	firefoxPid: number;
 	headless: boolean;
@@ -10,6 +16,7 @@ export interface PingResult {
 
 export interface ServiceMethods {
 	ping: { params: Record<string, never>; result: PingResult };
+	stop: { params: Record<string, never>; result: { stopped: true } };
 }
 
 export type ServiceMethod = keyof ServiceMethods;

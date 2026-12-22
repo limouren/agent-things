@@ -15,12 +15,14 @@
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",
-		"test": "node --test"
+		"test": "node --test \"test/*.test.ts\"",
+		"smoke": "node --test \"test/*.smoke.ts\""
 	},
 	"engines": {
 		"node": ">=24"
 	},
 	"devDependencies": {
+		"@types/better-sqlite3": "^7.6.13",
 		"@types/node": "^24.19.5",
 		"typescript": "^7.1.2"
 	}
