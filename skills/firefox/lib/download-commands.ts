@@ -25,13 +25,14 @@ export function addDownloadCommands(program: Command) {
 		));
 	downloads
 		.command("wait")
-		.description("wait until all downloads ended, and list those that no earlier wait listed")
+		.description("wait until all downloads ended, and list those that no earlier wait listed; fails if one of these failed")
 		.option("--timeout <seconds>", "how long to wait", parseTimeout, 60)
 		.action(async ({ timeout }: { timeout: number }) => {
 			const timeoutMs = timeout * 1000;
 			// The service reports its own timeout.
 			const ended = await browse("waitForDownloads", { timeoutMs }, { timeoutMs: timeoutMs + 10_000 });
 			printResult(ended, (list) => list.map(describeDownload).join("\n"), program.opts());
+			if (ended.some(({ state }) => state === "failed")) process.exitCode = 1;
 		});
 	downloads
 		.command("clear")

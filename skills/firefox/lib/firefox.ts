@@ -1,10 +1,11 @@
 import { execFile, type ExecFileException, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import Database from "better-sqlite3";
+import { privateProfileDir } from "./cache.ts";
 import { FirefoxError } from "./ipc.ts";
 import type { SessionProfile } from "./protocol.ts";
 
@@ -184,6 +185,34 @@ async function addPrivacyPrefs(profileDir: string) {
 	// The copy can be a symlink to the user's own file, so replace it instead of writing through it.
 	await rm(userJs, { force: true });
 	await writeFile(userJs, existing + PRIVACY_PREFS);
+}
+
+/** Follows symbolic links in the part of the path that exists. */
+function realPath(path: string): string {
+	try {
+		return realpathSync.native(path);
+	} catch (error) {
+		if (errorCode(error) !== "ENOENT") throw error;
+		return join(realPath(dirname(path)), basename(path));
+	}
+}
+
+function contains(parent: string, path: string) {
+	// macOS and Windows usually ignore letter case. On other systems, this only rejects a few more paths.
+	const route = relative(realPath(parent).toLowerCase(), realPath(path).toLowerCase());
+	return route !== ".." && !route.startsWith(`..${sep}`) && !isAbsolute(route);
+}
+
+/** Call this before anything creates or deletes a directory. */
+export function requireLastingDownloadDir(downloadDir: string) {
+	for (const kind of ["interactive", "content"] as const) {
+		const profileDir = privateProfileDir(kind);
+		if (contains(profileDir, downloadDir)) {
+			throw new FirefoxError(
+				`Cannot save downloads in ${downloadDir}, because Firefox sessions delete ${profileDir}. Use a different directory.`,
+			);
+		}
+	}
 }
 
 export async function prepareProfile(

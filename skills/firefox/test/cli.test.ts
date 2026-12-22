@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { isolatedCache, runCli, runScript } from "./support.ts";
+import { isolatedCache, isolatedSession, runCli, runScript } from "./support.ts";
 
 async function serveReply(t: TestContext, cacheDir: string, reply: string) {
 	const runtimeDir = join(cacheDir, "runtime");
@@ -154,6 +154,31 @@ test("a session from an older version can only be stopped", async (t) => {
 		assert.match(JSON.parse(stderr).error.message, /older version.*`firefox stop`, then `firefox start`/);
 	}
 	assert.deepEqual(await runCli(cacheDir, "stop"), { exitCode: 0, stdout: "✓ Firefox stopped\n", stderr: "" });
+});
+
+test("start rejects a download directory that a session deletes, and changes no files", async (t) => {
+	const cacheDir = await isolatedSession(t);
+	const interactive = join(cacheDir, "interactive-profile");
+	const content = join(cacheDir, "content-profile");
+	const file = join(interactive, "keep");
+	await mkdir(interactive);
+	await writeFile(file, "");
+	await symlink(cacheDir, join(cacheDir, "link"), "junction");
+
+	for (const directory of [
+		interactive,
+		join(interactive, "new", "files"),
+		join(content, "files"),
+		join(cacheDir, "link", "interactive-profile", "files"),
+		join(cacheDir, "link", "content-profile"),
+	]) {
+		const { exitCode, stderr } = await runCli(cacheDir, "start", "--no-profile", "--download-dir", directory);
+		assert.equal(exitCode, 1);
+		assert.match(stderr, /^✗ Cannot save downloads in .*Use a different directory\.\n$/);
+	}
+	assert.deepEqual(await readdir(interactive), ["keep"]);
+	assert.equal(existsSync(content), false);
+	await rm(interactive, { recursive: true });
 });
 
 test("the service rejects an unknown kind before it deletes files", async (t) => {

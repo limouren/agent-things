@@ -5,12 +5,12 @@ import { join } from "node:path";
 import type { Browser } from "puppeteer-core";
 import { launchFirefox, stopFirefox, withTimeout } from "./browser-runtime.ts";
 import { BrowsingSession } from "./browsing.ts";
-import { CACHE_DIR } from "./cache.ts";
+import { privateProfileDir } from "./cache.ts";
 import { loadAndExtractContent } from "./content.ts";
 import { Diagnostics } from "./diagnostics.ts";
 import { Dialogs } from "./dialogs.ts";
 import { Downloads } from "./downloads.ts";
-import { prepareProfile } from "./firefox.ts";
+import { prepareProfile, requireLastingDownloadDir } from "./firefox.ts";
 import { FirefoxError, FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
 import type { BrowsingMethods, PingResult, ServiceKind, SessionOptions } from "./protocol.ts";
 
@@ -60,7 +60,9 @@ const contentConcurrency = positiveInteger(process.env.FIREFOX_CONTENT_CONCURREN
 const contentTimeoutMs = positiveInteger(process.env.FIREFOX_CONTENT_TIMEOUT_MS, 60_000);
 const maskWebDriver = process.env.FIREFOX_MASK_WEBDRIVER === "1";
 const socketPath = serviceSocketPath(kind);
-const profileDir = join(CACHE_DIR, `${kind}-profile`);
+const profileDir = privateProfileDir(kind);
+// This check comes before the startup, because the cleanup after a failed startup deletes the profile directory.
+if (downloadDir !== undefined) requireLastingDownloadDir(downloadDir);
 
 let browser: Browser;
 let browsing: BrowsingSession;

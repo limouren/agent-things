@@ -41,8 +41,14 @@ test("downloads are saved, reported once by wait, and cleared without deleting f
 	assert.deepEqual([slow.id, slow.state], ["d2", "complete"]);
 
 	await json("click", "css=#broken");
-	const [broken] = await json("downloads", "wait") as DownloadInfo[];
-	assert.deepEqual([broken.filename, broken.state, broken.path], ["broken.txt", "failed", undefined]);
+	await json("click", "css=#report");
+	const failed = await runCli(cacheDir, "downloads", "wait", "--json");
+	assert.equal(failed.exitCode, 1);
+	assert.equal(failed.stderr, "");
+	assert.deepEqual(
+		(JSON.parse(failed.stdout) as DownloadInfo[]).map(({ filename, state, path }) => [filename, state, path]),
+		[["broken.txt", "failed", undefined], ["report(1).txt", "complete", join(downloadDir, "report(1).txt")]],
+	);
 
 	await json("downloads", "clear");
 	assert.deepEqual(await list(), []);

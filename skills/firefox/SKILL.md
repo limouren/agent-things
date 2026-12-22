@@ -152,9 +152,9 @@ Use one of `--text`, `--selector` and `--url`. The command fails if the time run
 {baseDir}/firefox downloads clear                 # Clear the list; keep the files
 ```
 
-`downloads wait` waits until at least one download started and all downloads ended. It lists each download only once. It succeeds even if a download failed, so check the state: `in-progress`, `complete` or `failed`. Firefox reports a canceled download as `failed`.
+`downloads wait` waits until at least one download started and all downloads ended. It lists each download only once, with the state `complete` or `failed`. If a download in this list failed, the command still prints the list, but its exit code is 1. Firefox reports a canceled download as `failed`.
 
-- Without `--download-dir`, Firefox uses the download settings of the profile. To use a different directory, stop Firefox and start it again with this option.
+- Without `--download-dir`, Firefox uses the download settings of the profile. To use a different directory, stop Firefox and start it again with this option. `start` rejects a directory inside the private profiles, because Firefox sessions delete these.
 - Firefox can change the name of a file if the name is already in use. Use the path from the output.
 - If `open` starts a download, the tab keeps its page.
 - The list contains the downloads of all tabs since the start of the session. Firefox does not report how much of a file it received.
