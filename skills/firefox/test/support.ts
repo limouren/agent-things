@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { ServiceKind } from "../lib/protocol.ts";
 
 const SKILL_DIR = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURES_DIR = fileURLToPath(new URL("fixtures", import.meta.url));
@@ -57,19 +58,29 @@ export function runCli(cacheDir: string, ...args: string[]) {
 	return runScript(cacheDir, "firefox", ...args);
 }
 
+/** Sends a request to a running service without the checks of the CLI. */
+export async function serviceRequest(cacheDir: string, kind: ServiceKind, method: string, params: object) {
+	const { stdout, stderr } = await runScript(
+		cacheDir, "test/service-request.ts", kind, method, JSON.stringify(params),
+	);
+	if (!stdout) throw new Error(`The ${kind} request ${method} failed: ${stderr}`);
+	return JSON.parse(stdout) as { result?: unknown; error?: { name: string; message: string } };
+}
+
 /** Returns a cache directory whose interactive and content Firefox stop when the test ends. */
 export async function isolatedSession(t: TestContext) {
 	const cacheDir = await mkdtemp(join(tmpdir(), "ff-"));
 	await mkdir(homeDir(cacheDir));
 	t.after(async () => {
-		const stopped = await Promise.all([
+		const [interactive, content] = await Promise.all([
 			runCli(cacheDir, "stop"),
-			runScript(cacheDir, "test/stop-content.ts"),
+			serviceRequest(cacheDir, "content", "stop", {}),
 		]);
+		const contentStopped = !content.error || content.error.name === "FirefoxUnavailableError";
 		// Keep the directory if Firefox can still be using it. A service deletes its profile when it stops.
 		const profiles = (await readdir(cacheDir)).filter((name) => name.endsWith("-profile"));
-		if (profiles.length > 0 || stopped.some(({ exitCode }) => exitCode !== 0)) {
-			throw new Error(`Could not stop Firefox in ${cacheDir}: ${stopped.map(({ stderr }) => stderr).join("")}`);
+		if (profiles.length > 0 || interactive.exitCode !== 0 || !contentStopped) {
+			throw new Error(`Could not stop Firefox in ${cacheDir}: ${interactive.stderr}${content.error?.message ?? ""}`);
 		}
 		await rm(cacheDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { type Command, InvalidArgumentError, Option } from "commander";
 import { ensureFirefox, FirefoxError, FirefoxUnavailableError, request } from "./ipc.ts";
 import { printResult } from "./output.ts";
+import { parsePageUrl } from "./page-url.ts";
 import type { BrowsingMethods, CookieInfo, PageContent, TabInfo, TabTarget, Viewport } from "./protocol.ts";
 
 async function browse<M extends keyof BrowsingMethods>(method: M, params: BrowsingMethods[M]["params"]) {
@@ -21,11 +22,12 @@ async function readUrl(url: string) {
 }
 
 function parseUrl(value: string) {
-	const url = URL.parse(value);
-	if (!url) throw new InvalidArgumentError("Use a complete URL, for example https://example.com.");
-	// Check the parsed protocol, because the parser ignores letter case, outer spaces and inner line breaks.
-	if (url.protocol === "javascript:") throw new InvalidArgumentError("javascript: URLs are not allowed.");
-	return url.href;
+	try {
+		return parsePageUrl(value);
+	} catch (error) {
+		if (error instanceof FirefoxError) throw new InvalidArgumentError(error.message);
+		throw error;
+	}
 }
 
 function parsePositiveNumber(value: string) {

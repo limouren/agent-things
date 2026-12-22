@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { isolatedSession, runCli, runScript, serveFixtures } from "./support.ts";
+import { isolatedSession, runCli, runScript, serveFixtures, serviceRequest } from "./support.ts";
 
 async function startBrowsing(t: TestContext) {
 	const cacheDir = await isolatedSession(t);
@@ -66,6 +66,22 @@ test("read uses the live page, or loads a URL separately, and keeps code whitesp
 	assert.deepEqual(loaded, { url: page, title: "Fixture page", content: `Saved.\n\n${code}` });
 	assert.match(article.content, /stable content/);
 	assert.match((await json("read")).content, /^Edited\./);
+});
+
+test("the services reject javascript: URLs that bypass the CLI", async (t) => {
+	const { cacheDir, json, baseUrl } = await startBrowsing(t);
+	const url = " JAVA\nscript:document.title='changed'";
+	const error = { name: "FirefoxError", message: "javascript: URLs are not allowed." };
+	await json("open", `${baseUrl}/article.html`);
+	const tabs = await json("tabs");
+
+	for (const params of [{ url }, { url, newTab: true }]) {
+		assert.deepEqual(await serviceRequest(cacheDir, "interactive", "open", params), { error });
+	}
+	assert.deepEqual(await json("tabs"), tabs);
+
+	await json("read", `${baseUrl}/article.html`);
+	assert.deepEqual(await serviceRequest(cacheDir, "content", "extract", { url }), { error });
 });
 
 test("cookie values are redacted unless requested", async (t) => {

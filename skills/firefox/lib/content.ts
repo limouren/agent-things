@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { type Page, TimeoutError } from "puppeteer-core";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
+import { parsePageUrl } from "./page-url.ts";
 import type { PageContent } from "./protocol.ts";
 
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
@@ -50,7 +51,7 @@ export async function extractContent(page: Page): Promise<PageContent> {
 }
 
 export async function loadAndExtractContent(page: Page, url: string) {
-	await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
+	await page.goto(parsePageUrl(url), { waitUntil: "domcontentloaded", timeout: 20_000 });
 	try {
 		await page.waitForNetworkIdle({ idleTime: 500, timeout: 5_000 });
 	} catch (error) {

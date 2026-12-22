@@ -4,6 +4,7 @@ import type { Browser, Page } from "puppeteer-core";
 import { withTimeout } from "./browser-runtime.ts";
 import { extractContent } from "./content.ts";
 import { FirefoxError } from "./ipc.ts";
+import { parsePageUrl } from "./page-url.ts";
 import type { BrowsingMethods, TabTarget } from "./protocol.ts";
 
 type BrowsingHandlers = {
@@ -95,9 +96,10 @@ export class BrowsingSession implements BrowsingHandlers {
 	}
 
 	async open({ url, ...target }: BrowsingMethods["open"]["params"]) {
+		const pageUrl = parsePageUrl(url);
 		const page = await this.#pageToOpenIn(target);
 		if (this.#maskWebDriver) await installWebDriverMask(page);
-		await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+		await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
 		return { tab: this.#tabId(page), url: page.url() };
 	}
 
