@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, type ExecFileException, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,6 +10,7 @@ import type { SessionProfile } from "./protocol.ts";
 
 const FLATPAK_APP_ID = "org.mozilla.firefox";
 const RSYNC_SOURCE_FILES_VANISHED = 24;
+const PROFILE_COPY_TIMEOUT_MS = 120_000;
 
 const PROFILE_COPY_EXCLUDES = [
 	".parentlock",
@@ -153,15 +154,20 @@ function findNamedProfile(name: string) {
 	return matches[0].path;
 }
 
-async function copyProfile(sourceDir: string, profileDir: string) {
+async function copyProfile(sourceDir: string, profileDir: string, timeoutMs: number) {
 	const excludes = PROFILE_COPY_EXCLUDES.map((pattern) => `--exclude=${pattern}`);
 	try {
 		// Do not copy permissions (-p): profileDir must stay private when the source is not.
-		await promisify(execFile)("rsync", ["-rlt", ...excludes, `${sourceDir}/`, `${profileDir}/`]);
+		await promisify(execFile)("rsync", ["-rlt", ...excludes, `${sourceDir}/`, `${profileDir}/`], {
+			timeout: timeoutMs,
+		});
 	} catch (error) {
-		const { code, message, stderr } = error as Error & { code?: number | string; stderr?: string };
+		const { code, killed, message, stderr } = error as ExecFileException;
 		// A running Firefox can delete temporary files during the copy.
 		if (code === RSYNC_SOURCE_FILES_VANISHED) return;
+		if (killed) {
+			throw new FirefoxError(`Could not copy the Firefox profile within ${timeoutMs}ms`, { cause: error });
+		}
 		throw new FirefoxError(`Could not copy the Firefox profile: ${stderr?.trim() || message}`, { cause: error });
 	}
 }
@@ -179,12 +185,16 @@ async function addPrivacyPrefs(profileDir: string) {
 	await writeFile(userJs, existing + PRIVACY_PREFS);
 }
 
-export async function prepareProfile(profileDir: string, profile: SessionProfile) {
+export async function prepareProfile(
+	profileDir: string,
+	profile: SessionProfile,
+	copyTimeoutMs = PROFILE_COPY_TIMEOUT_MS,
+) {
 	await rm(profileDir, { recursive: true, force: true });
 	await mkdir(profileDir, { recursive: true, mode: 0o700 });
 	if (profile.type !== "clean") {
 		const sourceDir = profile.type === "named" ? findNamedProfile(profile.name) : findDefaultProfile();
-		await copyProfile(sourceDir, profileDir);
+		await copyProfile(sourceDir, profileDir, copyTimeoutMs);
 	}
 	await addPrivacyPrefs(profileDir);
 }

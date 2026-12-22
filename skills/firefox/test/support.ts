@@ -21,12 +21,22 @@ export function homeDir(cacheDir: string) {
 	return join(cacheDir, "home");
 }
 
+/** Environment variables that locate Firefox profiles on each platform. */
+export function isolatedHomeEnv(home: string) {
+	return {
+		HOME: home,
+		USERPROFILE: home,
+		APPDATA: join(home, "AppData", "Roaming"),
+		XDG_CONFIG_HOME: join(home, ".config"),
+	};
+}
+
 /** Hides the user's cache, profiles and display from the script. */
 export function runScript(cacheDir: string, script: string, ...args: string[]) {
-	const { DISPLAY, WAYLAND_DISPLAY, XDG_CONFIG_HOME, ...inherited } = process.env;
+	const { DISPLAY, WAYLAND_DISPLAY, ...inherited } = process.env;
 	const env = {
 		...inherited,
-		HOME: homeDir(cacheDir),
+		...isolatedHomeEnv(homeDir(cacheDir)),
 		FIREFOX_SKILL_CACHE: cacheDir,
 		FIREFOX_CONTENT_IDLE_MS: "2000",
 	};

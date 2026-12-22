@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { isolatedCache, runCli } from "./support.ts";
+import { isolatedCache, runCli, runScript } from "./support.ts";
 
 async function serveReply(t: TestContext, cacheDir: string, reply: string) {
 	const runtimeDir = join(cacheDir, "runtime");
@@ -127,4 +127,31 @@ test("the Windows pipe name depends on the cache directory", async (t) => {
 		{ env: { ...process.env, FIREFOX_SKILL_CACHE: cacheDir } },
 	)).stdout;
 	assert.notEqual(await pipeName(await isolatedCache(t)), await pipeName(await isolatedCache(t)));
+});
+
+test("a session from an older version can only be stopped", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	const { pid } = spawnSync(process.execPath, ["--version"]);
+	const result = { kind: "interactive", pid, firefoxPid: 11, headless: false };
+	await serveReply(t, cacheDir, `${JSON.stringify({ id: "1", ok: true, result })}\n`);
+
+	for (const args of [["status"], ["start"], ["start", "--no-profile"]]) {
+		const { exitCode, stdout, stderr } = await runCli(cacheDir, ...args, "--json");
+		assert.equal(exitCode, 1);
+		assert.equal(stdout, "");
+		assert.match(JSON.parse(stderr).error.message, /older version.*`firefox stop`, then `firefox start`/);
+	}
+	assert.deepEqual(await runCli(cacheDir, "stop"), { exitCode: 0, stdout: "✓ Firefox stopped\n", stderr: "" });
+});
+
+test("the service rejects an unknown kind before it deletes files", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	const file = join(cacheDir, "other-profile", "keep");
+	await mkdir(join(cacheDir, "other-profile"));
+	await writeFile(file, "");
+
+	const { exitCode, stderr } = await runScript(cacheDir, "lib/service.ts", "other", '{"type":"clean"}');
+	assert.equal(exitCode, 1);
+	assert.equal(stderr, "This is an internal Firefox service.\n");
+	assert.equal(existsSync(file), true);
 });

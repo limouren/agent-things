@@ -146,6 +146,16 @@ function processIsRunning(pid: number) {
 	}
 }
 
+export async function waitForExit(pid: number, timeoutMs: number) {
+	const deadline = Date.now() + timeoutMs;
+	while (processIsRunning(pid)) {
+		if (Date.now() >= deadline) {
+			throw new FirefoxError(`Firefox service (PID ${pid}) did not exit within ${timeoutMs}ms`);
+		}
+		await sleep(100);
+	}
+}
+
 async function acquireStartLock(kind: ServiceKind, timeoutMs = 60_000) {
 	await prepareRuntimeDir();
 	const lockDir = join(RUNTIME_DIR, `${kind}.start.lock`);

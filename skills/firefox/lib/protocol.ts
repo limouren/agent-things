@@ -7,7 +7,8 @@ export type SessionProfile =
 
 export interface PingResult {
 	kind: ServiceKind;
-	profile: SessionProfile;
+	/** Missing if an older version of this CLI started the service. */
+	profile?: SessionProfile;
 	pid: number;
 	firefoxPid: number;
 	headless: boolean;

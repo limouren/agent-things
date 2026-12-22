@@ -1,10 +1,23 @@
 import { isDeepStrictEqual } from "node:util";
 import { type Command, Option } from "commander";
-import { ensureFirefox, FirefoxError, FirefoxUnavailableError, pingFirefox, request } from "./ipc.ts";
+import {
+	ensureFirefox,
+	FirefoxError,
+	FirefoxUnavailableError,
+	pingFirefox,
+	request,
+	waitForExit,
+} from "./ipc.ts";
 import { printResult } from "./output.ts";
 import type { PingResult, SessionProfile } from "./protocol.ts";
 
 function runningSession({ profile, headless, pid, firefoxPid }: PingResult) {
+	if (!profile) {
+		throw new FirefoxError(
+			"An older version of this CLI started the running Firefox session. "
+			+ "Run `firefox stop`, then `firefox start`.",
+		);
+	}
 	return { status: "running" as const, profile, headless, pid, firefoxPid };
 }
 
@@ -24,14 +37,15 @@ function describeSession({ profile, headless, firefoxPid }: RunningSession) {
 }
 
 async function startSession(profile: SessionProfile) {
-	const { started, ...session } = await ensureFirefox("interactive", profile);
+	const { started, ...running } = await ensureFirefox("interactive", profile);
+	const session = runningSession(running);
 	if (!isDeepStrictEqual(session.profile, profile)) {
 		throw new FirefoxError(
 			`Firefox is already running with ${describeProfile(session.profile)}, not ${describeProfile(profile)}. `
 			+ "Use the running session, or run `firefox stop` first.",
 		);
 	}
-	return { ...runningSession(session), started };
+	return { ...session, started };
 }
 
 async function sessionStatus() {
@@ -40,8 +54,12 @@ async function sessionStatus() {
 }
 
 async function stopSession() {
+	const running = await pingFirefox("interactive");
+	if (!running) return { status: "stopped", wasRunning: false };
 	try {
 		await request("interactive", "stop", {}, { timeoutMs: 30_000 });
+		// An older service replies before it stops, and would then delete the socket of a new session.
+		if (!running.profile) await waitForExit(running.pid, 15_000);
 		return { status: "stopped", wasRunning: true };
 	} catch (error) {
 		if (error instanceof FirefoxUnavailableError) return { status: "stopped", wasRunning: false };

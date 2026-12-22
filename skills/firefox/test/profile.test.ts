@@ -1,25 +1,29 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 import Database from "better-sqlite3";
 import { getProfilesDir, prepareProfile } from "../lib/firefox.ts";
-import { isolatedCache } from "./support.ts";
+import { isolatedCache, isolatedHomeEnv } from "./support.ts";
 
 const SHELL_SYNTAX_NAME = 'a "$(touch injected)" b';
 
+function setEnv(t: TestContext, name: string, value: string) {
+	const original = process.env[name];
+	process.env[name] = value;
+	t.after(() => {
+		if (original === undefined) delete process.env[name];
+		else process.env[name] = original;
+	});
+}
+
 async function fakeProfile(t: TestContext) {
 	const home = await isolatedCache(t);
-	const { HOME, XDG_CONFIG_HOME } = process.env;
-	process.env.HOME = home;
-	delete process.env.XDG_CONFIG_HOME;
-	t.after(() => {
-		process.env.HOME = HOME;
-		if (XDG_CONFIG_HOME !== undefined) process.env.XDG_CONFIG_HOME = XDG_CONFIG_HOME;
-	});
+	for (const [name, value] of Object.entries(isolatedHomeEnv(home))) setEnv(t, name, value);
 
 	const profilesDir = getProfilesDir();
+	assert.ok(profilesDir.startsWith(home + sep), `Refusing to write outside the fixture: ${profilesDir}`);
 	const sourceDir = join(profilesDir, SHELL_SYNTAX_NAME);
 	await mkdir(sourceDir, { recursive: true, mode: 0o755 });
 	await writeFile(join(profilesDir, "profiles.ini"), `[Install1]\nDefault=${SHELL_SYNTAX_NAME}\n`);
@@ -62,4 +66,17 @@ test("an incomplete profile copy is an error", { skip: process.getuid?.() === 0 
 	const { sourceDir, profileDir } = await fakeProfile(t);
 	await chmod(join(sourceDir, "cookies.sqlite"), 0o000);
 	await assert.rejects(prepareProfile(profileDir, { type: "default" }), /Could not copy.*Permission denied/s);
+});
+
+test("a profile copy that hangs is stopped", { skip: process.platform === "win32" }, async (t) => {
+	const { home, profileDir } = await fakeProfile(t);
+	const binDir = join(home, "bin");
+	await mkdir(binDir);
+	await writeFile(join(binDir, "rsync"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+	setEnv(t, "PATH", `${binDir}${delimiter}${process.env.PATH}`);
+
+	await assert.rejects(
+		prepareProfile(profileDir, { type: "default" }, 200),
+		/Could not copy the Firefox profile within 200ms/,
+	);
 });

@@ -43,7 +43,14 @@ class Semaphore {
 	}
 }
 
-const kind = process.argv[2] as ServiceKind;
+// The kind becomes part of a path that is deleted recursively.
+function parseKind(value: string | undefined): ServiceKind {
+	if (value === "interactive" || value === "content") return value;
+	console.error("This is an internal Firefox service.");
+	process.exit(1);
+}
+
+const kind = parseKind(process.argv[2]);
 const profile: SessionProfile = JSON.parse(process.argv[3]);
 const idleMs = positiveInteger(process.env.FIREFOX_CONTENT_IDLE_MS, 60_000);
 const contentConcurrency = positiveInteger(process.env.FIREFOX_CONTENT_CONCURRENCY, 4);
