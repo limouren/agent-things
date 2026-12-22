@@ -165,6 +165,7 @@ export class BrowsingSession implements BrowsingHandlers {
 	async snapshot({ tab, selector, limit }: BrowsingMethods["snapshot"]["params"]) {
 		const page = await this.targetPage(tab);
 		const element = selector === undefined ? undefined : await this.#targets.resolve(page, { selector });
+		await this.#targets.pruneIfLarge(page);
 		const scope = element && { frame: element.frame, node: handleNode(element) };
 		return { tab: this.#tabId(page), ...await takeSnapshot(page, this.#targets, { scope, limit }) };
 	}
@@ -173,6 +174,7 @@ export class BrowsingSession implements BrowsingHandlers {
 		const page = await this.targetPage(tab);
 		// The user must see the prompt.
 		await page.bringToFront();
+		await this.#targets.pruneIfLarge(page);
 		const picked = await pickElements(page, { message, timeoutMs, signal });
 		return picked && picked.map(({ element, node }) => ({
 			ref: this.#targets.refFor(page, page.mainFrame(), node),

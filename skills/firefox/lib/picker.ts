@@ -153,6 +153,8 @@ export async function pickElements(
 	page: Page,
 	{ message, timeoutMs, signal }: { message: string; timeoutMs: number; signal: AbortSignal },
 ): Promise<{ element: Omit<PickedElement, "ref">; node: RemoteNode }[] | null> {
+	// The client can disconnect before the picker opens. A later listener does not run for that.
+	signal.throwIfAborted();
 	const frame = page.mainFrame();
 	const { promise: interrupted, reject: interrupt } = Promise.withResolvers<never>();
 	const timer = setTimeout(

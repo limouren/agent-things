@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import type { Page } from "puppeteer-core";
-import { launchFirefox, stopFirefox } from "../lib/browser-runtime.ts";
-import { prepareProfile } from "../lib/firefox.ts";
 import { pickElements } from "../lib/picker.ts";
-import { serveFixtures } from "./support.ts";
+import { openTestPage, serveFixtures } from "./support.ts";
 
 const BANNER = "Choose (";
 
@@ -17,15 +12,8 @@ function bannerIsShown(page: Page) {
 
 // The service refuses to pick in a headless Firefox, so this test gives simulated input to the picker itself.
 test("the picker returns elements and leaves nothing behind", async (t) => {
-	const profileDir = await mkdtemp(join(tmpdir(), "ff-"));
-	await prepareProfile(profileDir, { type: "clean" });
-	const { browser, proc } = await launchFirefox({ headless: true, profileDir });
-	t.after(async () => {
-		await stopFirefox({ browser, proc });
-		await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-	});
+	const page = await openTestPage(t);
 	const baseUrl = await serveFixtures(t);
-	const page = await browser.newPage();
 	await page.goto(`${baseUrl}/form.html`);
 
 	const startPicking = async ({ timeoutMs = 20_000, signal = new AbortController().signal } = {}) => {
@@ -68,6 +56,12 @@ test("the picker returns elements and leaves nothing behind", async (t) => {
 	const abandoned = await startPicking({ signal: client.signal });
 	client.abort();
 	await assert.rejects(abandoned.picking, /pick command ended/);
+	assert.equal(await bannerIsShown(page), false);
+
+	await assert.rejects(
+		pickElements(page, { message: "Choose", timeoutMs: 1_000, signal: AbortSignal.abort() }),
+		{ name: "AbortError" },
+	);
 	assert.equal(await bannerIsShown(page), false);
 
 	const navigated = await startPicking();

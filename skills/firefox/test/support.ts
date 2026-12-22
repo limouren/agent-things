@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { launchFirefox, stopFirefox } from "../lib/browser-runtime.ts";
+import { prepareProfile } from "../lib/firefox.ts";
 import type { ServiceKind } from "../lib/protocol.ts";
 
 const SKILL_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -117,4 +119,16 @@ export async function startBrowsing(t: TestContext) {
 	};
 	await json("start", "--no-profile");
 	return { cacheDir, json, baseUrl: await serveFixtures(t) };
+}
+
+/** Opens a page in a separate headless Firefox, for tests of code that the service normally calls. */
+export async function openTestPage(t: TestContext) {
+	const profileDir = await mkdtemp(join(tmpdir(), "ff-"));
+	await prepareProfile(profileDir, { type: "clean" });
+	const { browser, proc } = await launchFirefox({ headless: true, profileDir });
+	t.after(async () => {
+		await stopFirefox({ browser, proc });
+		await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	});
+	return browser.newPage();
 }
