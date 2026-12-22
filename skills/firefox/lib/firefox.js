@@ -3,8 +3,6 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 
-export const CACHE_DIR = join(process.env.HOME, ".cache", "firefox-skill");
-
 const FLATPAK_APP_ID = "org.mozilla.firefox";
 
 function flatpakFirefoxIsInstalled() {

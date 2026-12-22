@@ -1,4 +1,4 @@
-import { FirefoxUnavailableError, request } from "./ipc.js";
+import { FirefoxUnavailableError, request } from "./ipc.ts";
 
 export function printValue(value) {
 	if (Array.isArray(value)) {

@@ -4,20 +4,28 @@ import { mkdir, open, readFile, rm, stat, unlink, writeFile } from "node:fs/prom
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CACHE_DIR } from "./firefox.js";
+import { CACHE_DIR } from "./cache.ts";
+import type {
+	PingResult,
+	ServiceKind,
+	ServiceMethod,
+	ServiceMethods,
+	ServiceRequest,
+	ServiceResponse,
+} from "./protocol.ts";
 
 const RUNTIME_DIR = join(CACHE_DIR, "runtime");
 const SERVICE_PATH = fileURLToPath(new URL("../firefox-service.js", import.meta.url));
 
-function firefoxName(kind) {
+function firefoxName(kind: ServiceKind) {
 	return kind === "interactive" ? "Interactive Firefox" : "Headless Firefox";
 }
 
-function sleep(ms) {
+function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function serviceSocketPath(kind) {
+export function serviceSocketPath(kind: ServiceKind) {
 	if (process.platform === "win32") {
 		return `\\\\.\\pipe\\chima-firefox-${kind}-${process.env.USERNAME || "user"}`;
 	}
@@ -28,66 +36,94 @@ export async function prepareRuntimeDir() {
 	await mkdir(RUNTIME_DIR, { recursive: true, mode: 0o700 });
 }
 
-export class FirefoxUnavailableError extends Error {
-	constructor(kind, cause) {
-		super(`${firefoxName(kind)} is unavailable`);
-		this.name = "FirefoxUnavailableError";
-		this.cause = cause;
+function errorCode(error: unknown) {
+	return (error as NodeJS.ErrnoException).code;
+}
+
+/** An expected failure that commands report without a stack trace. */
+export class FirefoxError extends Error {
+	override name = "FirefoxError";
+}
+
+export class FirefoxUnavailableError extends FirefoxError {
+	override name = "FirefoxUnavailableError";
+
+	constructor(kind: ServiceKind, cause: Error) {
+		super(`${firefoxName(kind)} is unavailable`, { cause });
 	}
 }
 
-export function request(kind, method, params = {}, { timeoutMs = 120_000 } = {}) {
+function connectionError(kind: ServiceKind, error: Error) {
+	const code = errorCode(error);
+	if (code === "ENOENT" || code === "ECONNREFUSED") return new FirefoxUnavailableError(kind, error);
+	return new FirefoxError(`Could not communicate with ${firefoxName(kind)}: ${error.message}`, { cause: error });
+}
+
+export function request<M extends ServiceMethod>(
+	kind: ServiceKind,
+	method: M,
+	params: ServiceMethods[M]["params"],
+	{ timeoutMs = 120_000 }: { timeoutMs?: number } = {},
+): Promise<ServiceMethods[M]["result"]> {
 	return new Promise((resolve, reject) => {
 		const socket = createConnection(serviceSocketPath(kind));
 		let buffer = "";
 		let settled = false;
-		let timer;
+		let timer: NodeJS.Timeout | undefined;
 
-		function finish(error, result) {
+		function settle(complete: () => void) {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			socket.destroy();
-			error ? reject(error) : resolve(result);
+			complete();
+		}
+
+		function fail(error: FirefoxError) {
+			settle(() => reject(error));
 		}
 
 		if (timeoutMs > 0) {
 			timer = setTimeout(
-				() => finish(new Error(`${method} timed out after ${timeoutMs}ms`)),
+				() => fail(new FirefoxError(`${method} timed out after ${timeoutMs}ms`)),
 				timeoutMs,
 			);
 		}
 
 		socket.setEncoding("utf8");
 		socket.once("connect", () => {
-			socket.write(`${JSON.stringify({ id: randomUUID(), method, params })}\n`);
+			const message: ServiceRequest<M> = { id: randomUUID(), method, params };
+			socket.write(`${JSON.stringify(message)}\n`);
 		});
 		socket.on("data", (chunk) => {
 			buffer += chunk;
 			const newline = buffer.indexOf("\n");
 			if (newline === -1) return;
 
+			let response: ServiceResponse<M>;
 			try {
-				const response = JSON.parse(buffer.slice(0, newline));
-				if (response.ok) {
-					finish(null, response.result);
-				} else {
-					const error = new Error(response.error?.message || "Firefox request failed");
-					error.name = response.error?.name || "Error";
-					finish(error);
-				}
+				response = JSON.parse(buffer.slice(0, newline));
 			} catch (error) {
-				finish(new Error(`Invalid response from Firefox: ${error.message}`));
+				fail(new FirefoxError(`Invalid response from Firefox: ${(error as SyntaxError).message}`));
+				return;
+			}
+			if (response.ok) {
+				const { result } = response;
+				settle(() => resolve(result));
+			} else {
+				const error = new FirefoxError(response.error?.message || "Firefox request failed");
+				error.name = response.error?.name || "Error";
+				fail(error);
 			}
 		});
-		socket.once("error", (error) => finish(new FirefoxUnavailableError(kind, error)));
+		socket.once("error", (error) => fail(connectionError(kind, error)));
 		socket.once("end", () => {
-			if (!settled) finish(new Error(`${firefoxName(kind)} stopped unexpectedly`));
+			fail(new FirefoxError(`${firefoxName(kind)} stopped unexpectedly`));
 		});
 	});
 }
 
-async function firefoxIsReady(kind) {
+async function firefoxIsReady(kind: ServiceKind) {
 	try {
 		await request(kind, "ping", {}, { timeoutMs: 500 });
 		return true;
@@ -96,17 +132,17 @@ async function firefoxIsReady(kind) {
 	}
 }
 
-function processIsRunning(pid) {
+function processIsRunning(pid: number) {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, 0);
 		return true;
 	} catch (error) {
-		return error.code === "EPERM";
+		return errorCode(error) === "EPERM";
 	}
 }
 
-async function acquireStartLock(kind, timeoutMs = 60_000) {
+async function acquireStartLock(kind: ServiceKind, timeoutMs = 60_000) {
 	await prepareRuntimeDir();
 	const lockDir = join(RUNTIME_DIR, `${kind}.start.lock`);
 	const ownerPath = join(lockDir, "owner.json");
@@ -124,7 +160,7 @@ async function acquireStartLock(kind, timeoutMs = 60_000) {
 				} catch {}
 			};
 		} catch (error) {
-			if (error.code !== "EEXIST") throw error;
+			if (errorCode(error) !== "EEXIST") throw error;
 		}
 
 		try {
@@ -144,13 +180,16 @@ async function acquireStartLock(kind, timeoutMs = 60_000) {
 		}
 
 		if (Date.now() - startedAt >= timeoutMs) {
-			throw new Error(`Timed out while starting ${firefoxName(kind)}`);
+			throw new FirefoxError(`Timed out while starting ${firefoxName(kind)}`);
 		}
 		await sleep(100);
 	}
 }
 
-export async function ensureFirefox(kind, serviceArgs = []) {
+export async function ensureFirefox(
+	kind: ServiceKind,
+	serviceArgs: string[] = [],
+): Promise<PingResult & { started: boolean }> {
 	if (await firefoxIsReady(kind)) {
 		return { ...await request(kind, "ping", {}, { timeoutMs: 1_000 }), started: false };
 	}
@@ -164,7 +203,7 @@ export async function ensureFirefox(kind, serviceArgs = []) {
 		await prepareRuntimeDir();
 		if (process.platform !== "win32") {
 			try { await unlink(serviceSocketPath(kind)); } catch (error) {
-				if (error.code !== "ENOENT") throw error;
+				if (errorCode(error) !== "ENOENT") throw error;
 			}
 		}
 
@@ -190,11 +229,11 @@ export async function ensureFirefox(kind, serviceArgs = []) {
 						.find((line) => line.startsWith("Error:"))
 						?.replace(/^Error:\s*/, "");
 				} catch {}
-				throw new Error(detail || `${firefoxName(kind)} failed to start; see ${logPath}`);
+				throw new FirefoxError(detail || `${firefoxName(kind)} failed to start; see ${logPath}`);
 			}
 			await sleep(100);
 		}
-		throw new Error(`Timed out starting ${firefoxName(kind)}; see ${logPath}`);
+		throw new FirefoxError(`Timed out starting ${firefoxName(kind)}; see ${logPath}`);
 	} finally {
 		await release();
 	}

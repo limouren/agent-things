@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { ensureFirefox } from "./lib/ipc.js";
+import { ensureFirefox } from "./lib/ipc.ts";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
 	console.log("Usage: firefox-start.js [--no-profile] [--profile <name>]");

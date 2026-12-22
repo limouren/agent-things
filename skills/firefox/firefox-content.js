@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { ensureFirefox, request } from "./lib/ipc.js";
+import { ensureFirefox, request } from "./lib/ipc.ts";
 
 const url = process.argv[2];
 if (!url) {

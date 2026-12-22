@@ -1,0 +1,20 @@
+import { Command } from "commander";
+import { handleError, type OutputOptions } from "./output.ts";
+import { addSessionCommands } from "./session-commands.ts";
+
+export async function main(argv: string[]) {
+	const program = new Command("firefox")
+		.description("Control a local Firefox session")
+		.option("--json", "print results to stdout and errors to stderr as JSON")
+		.configureHelp({ showGlobalOptions: true })
+		// handleError prints usage errors, so that they follow --json.
+		.configureOutput({ outputError: () => {} })
+		.exitOverride();
+	addSessionCommands(program);
+
+	try {
+		await program.parseAsync(argv);
+	} catch (error) {
+		handleError(error, program.opts<OutputOptions>());
+	}
+}

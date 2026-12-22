@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
+import { CACHE_DIR } from "./cache.ts";
 import {
-	CACHE_DIR,
 	disableSyncPrefs,
 	findFirefoxLauncher,
 	findProfileByName,

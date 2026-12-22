@@ -10,7 +10,7 @@ import {
 } from "./lib/browser-runtime.js";
 import { extractPageContent } from "./lib/content.js";
 import { handleInteractiveRequest } from "./lib/interactive.js";
-import { prepareRuntimeDir, serviceSocketPath } from "./lib/ipc.js";
+import { prepareRuntimeDir, serviceSocketPath } from "./lib/ipc.ts";
 
 const kind = process.argv[2];
 if (!new Set(["interactive", "content"]).has(kind)) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { FirefoxUnavailableError, request } from "./lib/ipc.js";
+import { FirefoxUnavailableError, request } from "./lib/ipc.ts";
 
 try {
 	await request("interactive", "stop", {}, { timeoutMs: 5_000 });
