@@ -4,7 +4,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isolatedSession, runCli, runScript, serveFixtures } from "./support.ts";
+import { isolatedSession, runCli, serveFixtures } from "./support.ts";
 
 function assertNotRunning(pid: number) {
 	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
@@ -30,7 +30,7 @@ test("a clean session starts, rejects a different profile, stops and restarts", 
 	assert.deepEqual(await json("status"), session);
 
 	const url = `${await serveFixtures(t)}/article.html`;
-	assert.equal((await runScript(cacheDir, "firefox-nav.js", url)).stdout, `✓ Navigated to: ${url}\n`);
+	assert.equal((await runCli(cacheDir, "open", url)).stdout, `✓ Opened in t1: ${url}\n`);
 
 	assert.deepEqual(await json("stop"), { status: "stopped", wasRunning: true });
 	assert.equal(existsSync(profileDir), false);
@@ -58,7 +58,7 @@ test("content extraction uses its own session and cleans up when idle", async (t
 	const cacheDir = await isolatedSession(t);
 	const url = `${await serveFixtures(t)}/article.html`;
 
-	const { stdout, stderr } = await runScript(cacheDir, "firefox-content.js", url);
+	const { stdout, stderr } = await runCli(cacheDir, "read", url);
 	assert.match(stdout, /Title: Fixture article[\s\S]*stable content/, stderr);
 	assert.equal(JSON.parse((await runCli(cacheDir, "status", "--json")).stdout).status, "stopped");
 

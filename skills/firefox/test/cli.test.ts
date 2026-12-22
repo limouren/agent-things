@@ -35,6 +35,18 @@ test("an unknown command fails with one error on stderr", async (t) => {
 	});
 });
 
+test("javascript: URLs are rejected before Firefox is used", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	for (const command of ["open", "read"]) {
+		for (const url of ["javascript:alert(1)", " JAVA\nscript:alert(1)"]) {
+			const { exitCode, stderr } = await runCli(cacheDir, command, url);
+			assert.equal(exitCode, 1);
+			assert.match(stderr, /javascript: URLs are not allowed/);
+		}
+	}
+	assert.equal(existsSync(join(cacheDir, "runtime")), false);
+});
+
 test("status succeeds when Firefox is stopped", async (t) => {
 	const cacheDir = await isolatedCache(t);
 	const human = await runCli(cacheDir, "status");

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,12 +31,15 @@ export function isolatedHomeEnv(home: string) {
 	};
 }
 
-/** Hides the user's cache, profiles and display from the script. */
+/** Hides the user's cache, profiles, temporary files and display from the script. */
 export function runScript(cacheDir: string, script: string, ...args: string[]) {
 	const { DISPLAY, WAYLAND_DISPLAY, ...inherited } = process.env;
 	const env = {
 		...inherited,
 		...isolatedHomeEnv(homeDir(cacheDir)),
+		TMPDIR: cacheDir,
+		TMP: cacheDir,
+		TEMP: cacheDir,
 		FIREFOX_SKILL_CACHE: cacheDir,
 		FIREFOX_CONTENT_IDLE_MS: "2000",
 	};
@@ -54,14 +57,20 @@ export function runCli(cacheDir: string, ...args: string[]) {
 	return runScript(cacheDir, "firefox", ...args);
 }
 
-/** Returns a cache directory whose Firefox session stops when the test ends. */
+/** Returns a cache directory whose interactive and content Firefox stop when the test ends. */
 export async function isolatedSession(t: TestContext) {
 	const cacheDir = await mkdtemp(join(tmpdir(), "ff-"));
 	await mkdir(homeDir(cacheDir));
 	t.after(async () => {
-		const { exitCode, stderr } = await runCli(cacheDir, "stop");
-		// Keep the directory if Firefox can still be using it.
-		if (exitCode !== 0) throw new Error(`Could not stop Firefox in ${cacheDir}: ${stderr}`);
+		const stopped = await Promise.all([
+			runCli(cacheDir, "stop"),
+			runScript(cacheDir, "test/stop-content.ts"),
+		]);
+		// Keep the directory if Firefox can still be using it. A service deletes its profile when it stops.
+		const profiles = (await readdir(cacheDir)).filter((name) => name.endsWith("-profile"));
+		if (profiles.length > 0 || stopped.some(({ exitCode }) => exitCode !== 0)) {
+			throw new Error(`Could not stop Firefox in ${cacheDir}: ${stopped.map(({ stderr }) => stderr).join("")}`);
+		}
 		await rm(cacheDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});
 	return cacheDir;

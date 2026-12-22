@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { addBrowsingCommands } from "./browsing-commands.ts";
 import { handleError, type OutputOptions } from "./output.ts";
 import { addSessionCommands } from "./session-commands.ts";
 
@@ -11,6 +12,7 @@ export async function main(argv: string[]) {
 		.configureOutput({ outputError: () => {} })
 		.exitOverride();
 	addSessionCommands(program);
+	addBrowsingCommands(program);
 
 	try {
 		await program.parseAsync(argv);

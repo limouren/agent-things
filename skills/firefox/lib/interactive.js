@@ -1,30 +1,8 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-async function activePage(browser) {
-	const pages = await browser.pages();
-	return pages.at(-1) || browser.newPage();
-}
-
 async function evaluate(page, code) {
 	return page.evaluate((source) => {
 		const AsyncFunction = (async () => {}).constructor;
 		return new AsyncFunction(`return (${source})`)();
 	}, code);
-}
-
-async function installWebDriverMask(page) {
-	const mask = () => {
-		const descriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, "webdriver");
-		if (!descriptor?.configurable) return;
-		Object.defineProperty(Navigator.prototype, "webdriver", {
-			...descriptor,
-			get: () => false,
-		});
-	};
-
-	await page.evaluateOnNewDocument(mask);
-	await page.evaluate(mask);
 }
 
 async function pickElements(page, message) {
@@ -132,40 +110,12 @@ async function pickElements(page, message) {
 	return page.evaluate((prompt) => window.__chimaPick(prompt), message);
 }
 
-export async function handleInteractiveRequest(browser, method, params, options = {}) {
+export async function handleInteractiveRequest(browsing, method, params) {
+	const page = await browsing.targetPage();
 	switch (method) {
-		case "navigate": {
-			const page = params.newTab ? await browser.newPage() : await activePage(browser);
-			if (options.maskWebDriver) await installWebDriverMask(page);
-			await page.goto(params.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
-			return { url: page.url(), newTab: Boolean(params.newTab) };
-		}
 		case "evaluate":
-			return evaluate(await activePage(browser), params.code);
-		case "viewport": {
-			const page = await activePage(browser);
-			await page.setViewport(params.reset ? null : params);
-			return page.viewport();
-		}
-		case "screenshot": {
-			const page = await activePage(browser);
-			const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-			const path = params.path || join(tmpdir(), `firefox-screenshot-${timestamp}.png`);
-			if (params.selector) {
-				const element = await page.$(params.selector);
-				if (!element) {
-					throw new Error(`No element matches selector: ${params.selector}`);
-				}
-				await element.screenshot({ path });
-				return { path };
-			}
-			await page.screenshot({ path, fullPage: Boolean(params.fullPage) });
-			return { path };
-		}
-		case "cookies":
-			return (await activePage(browser)).cookies();
+			return evaluate(page, params.code);
 		case "upload": {
-			const page = await activePage(browser);
 			const [chooser] = await Promise.all([
 				page.waitForFileChooser({ timeout: 10_000 }),
 				page.evaluate(() => {
@@ -181,7 +131,7 @@ export async function handleInteractiveRequest(browser, method, params, options 
 			return { path: params.path };
 		}
 		case "pick":
-			return pickElements(await activePage(browser), params.message);
+			return pickElements(page, params.message);
 		default:
 			throw new Error(`Unknown interactive method: ${method}`);
 	}

@@ -4,8 +4,9 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Browser } from "puppeteer-core";
 import { launchFirefox, stopFirefox, withTimeout } from "./browser-runtime.ts";
+import { BrowsingSession } from "./browsing.ts";
 import { CACHE_DIR } from "./cache.ts";
-import { extractPageContent } from "./content.js";
+import { loadAndExtractContent } from "./content.ts";
 import { prepareProfile } from "./firefox.ts";
 import { handleInteractiveRequest } from "./interactive.js";
 import { FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
@@ -60,6 +61,7 @@ const socketPath = serviceSocketPath(kind);
 const profileDir = join(CACHE_DIR, `${kind}-profile`);
 
 let browser: Browser;
+let browsing: BrowsingSession;
 let firefoxProc: ChildProcess;
 let headless: boolean;
 let server: Server | undefined;
@@ -117,7 +119,7 @@ async function handleContentRequest(params: { url: string }) {
 		context = await browser.createBrowserContext();
 		const page = await context.newPage();
 		return await withTimeout(
-			extractPageContent(page, params.url),
+			loadAndExtractContent(page, params.url),
 			contentTimeoutMs,
 			"Content extraction",
 		);
@@ -157,7 +159,9 @@ async function dispatch(method: string, params: any): Promise<unknown> {
 		return handleContentRequest(params);
 	}
 
-	const job = interactiveQueue.then(() => handleInteractiveRequest(browser, method, params, { maskWebDriver }));
+	const job = interactiveQueue.then(() => browsing.handles(method)
+		? browsing[method](params)
+		: handleInteractiveRequest(browsing, method, params));
 	interactiveQueue = job.catch(() => {});
 	return job;
 }
@@ -188,7 +192,8 @@ function handleConnection(socket: Socket) {
 				socket.end(`${serialize({
 					id: request.id,
 					ok: false,
-					error: { name: error.name, message: error.message },
+					// Firefox adds its internal stack trace to protocol errors. The log keeps it.
+					error: { name: error.name, message: error.message.replace(/ RemoteError@chrome:[\s\S]*/, "") },
 				})}\n`);
 			});
 	});
@@ -200,6 +205,7 @@ async function start() {
 		headless: kind === "content",
 		profileDir,
 	}));
+	browsing = new BrowsingSession(browser, { maskWebDriver });
 	firefoxProc.once("exit", () => shutdown());
 
 	const listener = createServer(handleConnection);

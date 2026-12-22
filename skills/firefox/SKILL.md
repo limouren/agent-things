@@ -30,12 +30,29 @@ Firefox stays running and processes browser operations in order. Commands report
 
 On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla.firefox`. If `DISPLAY` and `WAYLAND_DISPLAY` are both unset, the interactive Firefox starts headless, and `firefox-pick.js` cannot be used.
 
-### Navigate
+### Open pages and manage tabs
 
 ```bash
-{baseDir}/firefox-nav.js https://example.com
-{baseDir}/firefox-nav.js https://example.com --new
+{baseDir}/firefox open https://example.com         # Use the selected tab
+{baseDir}/firefox open https://example.com --new   # Open and select a new tab
+{baseDir}/firefox tabs                             # List the tabs; * marks the selected tab
+{baseDir}/firefox tabs select t2                   # Use this tab for later commands
+{baseDir}/firefox tabs close t2
 ```
+
+URLs must be complete. `javascript:` URLs are not allowed.
+
+Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to `open`, `read`, `screenshot`, `viewport` or `cookies`.
+
+If the selected tab closes and one tab remains, commands use that tab. If several tabs remain, select one first; `open` uses a new tab instead.
+
+### Read the current page
+
+```bash
+{baseDir}/firefox read
+```
+
+Prints the page as Markdown, in its current state. The page does not reload.
 
 ### Evaluate JavaScript
 
@@ -44,15 +61,15 @@ On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla
 {baseDir}/firefox-eval.js 'document.querySelectorAll("a").length'
 ```
 
-Code runs in an async function in the active tab.
+Code runs in an async function in the selected tab.
 
 ### Screenshot
 
 ```bash
-{baseDir}/firefox-screenshot.js                        # Visible part of the active tab
-{baseDir}/firefox-screenshot.js --full-page            # Whole page
-{baseDir}/firefox-screenshot.js --selector '#main'     # One element
-{baseDir}/firefox-screenshot.js --path shot.png        # Save to a specific file
+{baseDir}/firefox screenshot                        # Visible part of the selected tab
+{baseDir}/firefox screenshot --full-page            # Whole page
+{baseDir}/firefox screenshot --selector '#main'     # One element
+{baseDir}/firefox screenshot --path shot.png        # Save to a specific file
 ```
 
 Prints the path to the PNG. Without `--path`, the file goes to the temporary directory. `--selector` fails if no element matches. `--selector` and `--full-page` cannot be used together.
@@ -60,18 +77,19 @@ Prints the path to the PNG. Without `--path`, the file goes to the temporary dir
 ### Viewport
 
 ```bash
-{baseDir}/firefox-viewport.js --width 390 --height 844 --dpr 3   # Phone-sized layout
-{baseDir}/firefox-viewport.js --reset                            # Restore the window size
+{baseDir}/firefox viewport --width 390 --height 844 --dpr 3   # Phone-sized layout
+{baseDir}/firefox viewport --reset                            # Restore the window size
 ```
 
-Sets the layout size in CSS pixels and, optionally, the device pixel ratio of the active tab. The page lays out again, and media queries respond to the new size. Screenshots are the viewport size multiplied by the device pixel ratio.
+Sets the layout size in CSS pixels and, optionally, the device pixel ratio of the tab. The page lays out again, and media queries respond to the new size. Screenshots are the viewport size multiplied by the device pixel ratio.
 
-The setting stays on the active tab until you reset it. Tabs that you open later use the normal window size. Run `--reset` when you finish, because the user shares this browser.
+The setting stays on the tab until you reset it. Tabs that you open later use the normal window size. Run `--reset` when you finish, because the user shares this browser.
 
 ### Cookies
 
 ```bash
-{baseDir}/firefox-cookies.js
+{baseDir}/firefox cookies                 # Values are redacted
+{baseDir}/firefox cookies --show-values   # Values can be credentials
 ```
 
 ### Pick Elements
@@ -91,10 +109,10 @@ The user can click one element, Cmd/Ctrl+click several elements, press Enter to 
 ## Headless Content Extraction
 
 ```bash
-{baseDir}/firefox-content.js https://example.com
+{baseDir}/firefox read https://example.com
 ```
 
-`firefox-content.js` automatically manages a dedicated headless Firefox. Requests share one Firefox process but use isolated browser contexts. Up to four requests run concurrently by default. Firefox closes and removes its private profile after 60 seconds without active work.
+`firefox read URL` automatically manages a dedicated headless Firefox. Requests share one Firefox process but use isolated browser contexts. Up to four requests run concurrently by default. Firefox closes and removes its private profile after 60 seconds without active work.
 
 Configuration:
 
