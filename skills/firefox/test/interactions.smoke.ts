@@ -146,16 +146,6 @@ test("wait follows later changes and fails after its timeout", async (t) => {
 	await assertFails(/not a valid selector/, "wait", "--selector", "##");
 });
 
-test("a dialog does not block the session", async (t) => {
-	const { json, ref, assertFails } = await openInteractions(t);
-	assert.deepEqual(await json("click", ref("Alert")), {
-		tab: "t1",
-		dialog: { type: "alert", message: "Stop here" },
-	});
-	await assertFails(/still blocks this tab/, "click", ref("Later"));
-	assert.equal((await json("tabs")).length, 1);
-});
-
 test("no command or request evaluates JavaScript", async (t) => {
 	const { cacheDir, assertFails } = await openInteractions(t);
 	await assertFails(/unknown command 'eval'/, "eval", "document.title");

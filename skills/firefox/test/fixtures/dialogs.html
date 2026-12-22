@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>Dialogs</title>
+	</head>
+	<body>
+		<output id="log"></output>
+		<button id="confirm">Confirm</button>
+		<button id="prompt">Prompt</button>
+		<button id="twice">Twice</button>
+		<button id="later">Later</button>
+		<button id="popup">Popup</button>
+		<button id="guard">Guard</button>
+		<iframe title="Frame" srcdoc="<button onclick=&quot;alert('In frame')&quot;>Frame alert</button>"></iframe>
+		<script>
+			const byId = (id) => document.getElementById(id);
+			const log = (text) => { byId("log").textContent = text; };
+			const onClick = (id, handler) => byId(id).addEventListener("click", handler);
+
+			onClick("confirm", () => log(`confirm=${confirm("Delete it?")}`));
+			onClick("prompt", () => log(`prompt=${prompt("New name?", "old")}`));
+			onClick("twice", () => { alert("First"); alert("Second"); log("both closed"); });
+			onClick("later", () => setTimeout(() => { alert("Delayed"); log("continued"); }, 700));
+			onClick("popup", () => open("?load"));
+			onClick("guard", () => { onbeforeunload = (event) => event.preventDefault(); });
+			if (location.search === "?load") {
+				alert("On load");
+				log("loaded");
+			}
+		</script>
+	</body>
+</html>

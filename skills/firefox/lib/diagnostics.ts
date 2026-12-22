@@ -1,6 +1,8 @@
-import type { Browser, Frame, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
+import type { Browser, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
+import { EventBuffer } from "./event-buffer.ts";
 import { FirefoxError } from "./ipc.ts";
 import { type LogEntry, type LogValue, onLogEntry } from "./isolated-page.ts";
+import { watchFrames, watchPages } from "./page-events.ts";
 import type {
 	BrowsingMethods,
 	ConsoleEntry,
@@ -10,11 +12,10 @@ import type {
 	NetworkRequestDetails,
 	NetworkTimings,
 } from "./protocol.ts";
-import { isSecretProperty, REDACTED, redactUrl, redactUrls } from "./redaction.ts";
+import { cleanText, cleanUrl, isSecretProperty, REDACTED } from "./redaction.ts";
 
 const MAX_CONSOLE_ENTRIES = 500;
 const MAX_REQUESTS = 1_000;
-const MAX_TEXT_LENGTH = 2_000;
 const MAX_FUNCTION_NAME_LENGTH = 100;
 const MAX_STACK_FRAMES = 5;
 const MAX_VALUE_DEPTH = 4;
@@ -32,58 +33,9 @@ const RECORDED_HEADERS = [
 	"retry-after",
 ];
 
-/** Keeps the newest events. */
-class EventBuffer<T> {
-	#events: T[] = [];
-	#discarded = 0;
-	#capacity: number;
-
-	constructor(capacity: number) {
-		this.#capacity = capacity;
-	}
-
-	add(event: T) {
-		this.#events.push(event);
-		if (this.#events.length > this.#capacity) {
-			this.#events.shift();
-			this.#discarded += 1;
-		}
-	}
-
-	find(matches: (event: T) => boolean) {
-		return this.#events.find(matches);
-	}
-
-	list(matches: (event: T) => boolean, limit: number): EventList<T> {
-		const found = this.#events.filter(matches);
-		return {
-			entries: found.slice(-limit),
-			omitted: Math.max(0, found.length - limit),
-			discarded: this.#discarded,
-		};
-	}
-
-	clear() {
-		this.#events = [];
-		this.#discarded = 0;
-	}
-}
-
 interface TabEvents {
 	console: EventBuffer<ConsoleEntry>;
 	network: EventBuffer<NetworkRequestDetails>;
-}
-
-function truncate(text: string, maxLength = MAX_TEXT_LENGTH) {
-	return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
-}
-
-function cleanText(text: string, maxLength?: number) {
-	return truncate(redactUrls(text), maxLength);
-}
-
-function cleanUrl(url: string) {
-	return truncate(redactUrl(url));
 }
 
 function plainValue({ type, value }: LogValue, depth = 0): unknown {
@@ -146,27 +98,13 @@ function networkTimings(response: HTTPResponse): NetworkTimings {
 
 /** Records console messages, page errors and requests of all tabs, without secrets that it can recognize. */
 export class Diagnostics {
-	#browser: Browser;
 	#tabs = new Map<Page, TabEvents>();
 	#requestCount = 0;
 
-	private constructor(browser: Browser) {
-		this.#browser = browser;
-	}
-
 	static async attach(browser: Browser) {
-		const diagnostics = new Diagnostics(browser);
-		// Puppeteer handles the next event of Firefox only after these listeners are set.
-		browser.on("targetcreated", () => diagnostics.#watchNewPages());
-		await diagnostics.#watchNewPages();
+		const diagnostics = new Diagnostics();
+		await watchPages(browser, (page) => diagnostics.#watch(page));
 		return diagnostics;
-	}
-
-	/** Targets are not useful here, because the target of a frame creates a second page object for its events. */
-	async #watchNewPages() {
-		for (const page of await this.#browser.pages()) {
-			if (!this.#tabs.has(page)) this.#watch(page);
-		}
 	}
 
 	#watch(page: Page) {
@@ -177,9 +115,7 @@ export class Diagnostics {
 		this.#tabs.set(page, events);
 		page.once("close", () => this.#tabs.delete(page));
 
-		const watchConsole = (frame: Frame) => onLogEntry(frame, (entry) => events.console.add(consoleEntry(entry)));
-		page.frames().forEach(watchConsole);
-		page.on("frameattached", watchConsole);
+		watchFrames(page, (frame) => onLogEntry(frame, (entry) => events.console.add(consoleEntry(entry))));
 		this.#watchNetwork(page, events.network);
 	}
 

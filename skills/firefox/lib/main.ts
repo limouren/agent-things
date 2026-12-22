@@ -1,6 +1,8 @@
 import { Command } from "commander";
 import { addBrowsingCommands } from "./browsing-commands.ts";
 import { addDiagnosticsCommands } from "./diagnostics-commands.ts";
+import { addDialogCommands } from "./dialog-commands.ts";
+import { addDownloadCommands } from "./download-commands.ts";
 import { addInteractionCommands } from "./interaction-commands.ts";
 import { handleError, type OutputOptions } from "./output.ts";
 import { addSessionCommands } from "./session-commands.ts";
@@ -16,6 +18,8 @@ export async function main(argv: string[]) {
 	addSessionCommands(program);
 	addBrowsingCommands(program);
 	addInteractionCommands(program);
+	addDialogCommands(program);
+	addDownloadCommands(program);
 	addDiagnosticsCommands(program);
 
 	try {

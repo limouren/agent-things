@@ -28,7 +28,6 @@
 		<button class="twin">Twin</button> <button class="twin">Twin</button>
 		<button id="disabled" disabled>Disabled</button>
 		<div id="covered"><button id="under">Under</button><div id="overlay"></div></div>
-		<button id="alert">Alert</button>
 		<button id="later">Later</button>
 		<p id="message" hidden>All <b>changes</b> saved</p>
 		<div id="handle" class="box">Handle</div>
@@ -52,7 +51,6 @@
 				if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "k") log(`shortcut trusted=${event.isTrusted}`);
 			});
 			for (const button of document.querySelectorAll("button")) logFrom(button, "click", () => `clicked ${button.textContent}`);
-			byId("alert").addEventListener("click", () => alert("Stop here"));
 			byId("later").addEventListener("click", () => setTimeout(() => {
 				byId("message").hidden = !byId("message").hidden;
 				history.pushState(null, "", "?saved=1");

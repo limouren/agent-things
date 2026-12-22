@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { type Command, InvalidArgumentError, Option } from "commander";
 import { ensureFirefox, FirefoxError, FirefoxUnavailableError, request } from "./ipc.ts";
-import { printResult } from "./output.ts";
+import { describeDialog, printResult } from "./output.ts";
 import { parsePageUrl } from "./page-url.ts";
 import type {
 	BrowsingMethods,
@@ -78,6 +78,14 @@ function refOption() {
 
 export function tabOption() {
 	return new Option("--tab <id>", "use this tab instead of the selected tab");
+}
+
+function describeOpened({ tab, url, dialog, download }: BrowsingMethods["open"]["result"]) {
+	if (dialog) return `The page in ${tab} did not finish loading.\n${describeDialog(dialog)}`;
+	if (download !== undefined) {
+		return `✓ Started download ${download}. ${tab} still shows ${url}\nRun \`firefox downloads wait\` to get the file.`;
+	}
+	return `✓ Opened in ${tab}: ${url}`;
 }
 
 function describeTab({ id, url, title, selected }: TabInfo) {
@@ -174,7 +182,7 @@ export function addBrowsingCommands(program: Command) {
 		.addOption(tabOption().conflicts("new"))
 		.action(async (url: string, { new: newTab, tab }: TabTarget & { new?: boolean }) => printResult(
 			await browse("open", { url, newTab, tab }),
-			(opened) => `✓ Opened in ${opened.tab}: ${opened.url}`,
+			describeOpened,
 			program.opts(),
 		));
 	addTabCommands(program);

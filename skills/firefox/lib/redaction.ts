@@ -11,6 +11,8 @@ const DATA_URL = new RegExp(`^\\s*data:(${MEDIA_TYPE})`, "i");
 const DATA_URLS_IN_TEXT = new RegExp(`\\bdata:(${MEDIA_TYPE})(?:;[^\\s,"'<>]{0,200})?,[^\\s"'<>]*`, "gi");
 const URL_CREDENTIALS = /:\/\/[^\s/?#"'<>]*@/g;
 
+const MAX_TEXT_LENGTH = 2_000;
+
 export const REDACTED = "(redacted)";
 
 export function isSecretProperty(name: string) {
@@ -29,4 +31,16 @@ export function redactUrls(text: string) {
 export function redactUrl(url: string) {
 	const dataUrl = DATA_URL.exec(url);
 	return dataUrl ? `data:${dataUrl[1]},${REDACTED}` : redactUrls(url);
+}
+
+export function truncate(text: string, maxLength = MAX_TEXT_LENGTH) {
+	return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
+}
+
+export function cleanText(text: string, maxLength?: number) {
+	return truncate(redactUrls(text), maxLength);
+}
+
+export function cleanUrl(url: string) {
+	return truncate(redactUrl(url));
 }

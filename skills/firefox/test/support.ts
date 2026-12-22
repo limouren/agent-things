@@ -4,8 +4,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { launchFirefox, stopFirefox } from "../lib/browser-runtime.ts";
 import { prepareProfile } from "../lib/firefox.ts";
@@ -90,7 +91,7 @@ export async function isolatedSession(t: TestContext) {
 	return cacheDir;
 }
 
-/** Serves test/fixtures, /redirect and /disconnect on a local port and returns the base URL. */
+/** Serves test/fixtures, /redirect, /disconnect and /download on a local port and returns the base URL. */
 export async function serveFixtures(t: TestContext) {
 	const server = createServer(async (request, response) => {
 		const { pathname } = new URL(request.url!, "http://localhost");
@@ -100,6 +101,20 @@ export async function serveFixtures(t: TestContext) {
 		}
 		if (pathname === "/redirect") {
 			response.writeHead(302, { location: "/page.html?token=secret-value", "set-cookie": "id=secret-value" }).end();
+			return;
+		}
+		if (pathname.startsWith("/download/")) {
+			const name = basename(pathname);
+			const content = ["first ", "second"];
+			response.writeHead(200, {
+				"content-type": "application/octet-stream",
+				"content-disposition": `attachment; filename="${name}"`,
+				"content-length": content.join("").length,
+			});
+			response.write(content[0]);
+			if (name !== "report.txt") await sleep(4_000);
+			if (name === "broken.txt") response.destroy();
+			else response.end(content[1]);
 			return;
 		}
 		try {
@@ -125,8 +140,10 @@ export async function startBrowsing(t: TestContext) {
 		assert.equal(exitCode, 0, stderr);
 		return JSON.parse(stdout);
 	};
-	await json("start", "--no-profile");
-	return { cacheDir, json, baseUrl: await serveFixtures(t) };
+	// Without this directory, Firefox could save files in the user's own directory for downloads.
+	const downloadDir = join(cacheDir, "downloads");
+	await json("start", "--no-profile", "--download-dir", downloadDir);
+	return { cacheDir, downloadDir, json, baseUrl: await serveFixtures(t) };
 }
 
 /** Opens a page in a separate headless Firefox, for tests of code that the service normally calls. */

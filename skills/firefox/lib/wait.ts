@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Frame, Page } from "puppeteer-core";
+import type { Dialog, Frame, Page } from "puppeteer-core";
 import { withTimeout } from "./browser-runtime.ts";
 import { FirefoxError } from "./ipc.ts";
 import { callIsolated, type PageResult } from "./isolated-page.ts";
@@ -72,7 +72,13 @@ export async function waitUntil(
 	);
 	const onAbort = () => interrupt(signal.reason);
 	const onClose = () => interrupt(new FirefoxError(`The tab closed during the wait for ${describe(condition)}.`));
+	// The condition usually depends on scripts, which do not run while the page shows a dialog.
+	const onDialog = (dialog: Dialog) => interrupt(new FirefoxError(
+		`The page opened a dialog (${dialog.type()}) during the wait for ${describe(condition)}. `
+		+ "Run `firefox dialog accept` or `firefox dialog dismiss`, then wait again.",
+	));
 	signal.addEventListener("abort", onAbort);
+	page.on("dialog", onDialog);
 	page.on("close", onClose);
 	try {
 		while (!await Promise.race([interrupted, isMet(page, condition)])) {
@@ -82,5 +88,6 @@ export async function waitUntil(
 		clearTimeout(timer);
 		signal.removeEventListener("abort", onAbort);
 		page.off("close", onClose);
+		page.off("dialog", onDialog);
 	}
 }

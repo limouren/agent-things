@@ -162,7 +162,7 @@ test("the service rejects an unknown kind before it deletes files", async (t) =>
 	await mkdir(join(cacheDir, "other-profile"));
 	await writeFile(file, "");
 
-	const { exitCode, stderr } = await runScript(cacheDir, "lib/service.ts", "other", '{"type":"clean"}');
+	const { exitCode, stderr } = await runScript(cacheDir, "lib/service.ts", "other", '{"profile":{"type":"clean"}}');
 	assert.equal(exitCode, 1);
 	assert.equal(stderr, "This is an internal Firefox service.\n");
 	assert.equal(existsSync(file), true);

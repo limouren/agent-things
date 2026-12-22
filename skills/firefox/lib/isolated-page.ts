@@ -1,4 +1,4 @@
-import type { ElementHandle, Frame, Page } from "puppeteer-core";
+import type { Browser, ElementHandle, Frame, Page } from "puppeteer-core";
 
 /** Identifies one DOM node. Firefox never gives the ID of a node to a different node. */
 export interface RemoteNode {
@@ -38,13 +38,31 @@ export interface LogEntry {
 	stackTrace?: { callFrames: { functionName: string; url: string; lineNumber: number; columnNumber: number }[] };
 }
 
+/** A dialog that the page opened. */
+export interface UserPrompt {
+	info: { type: string; message: string; defaultValue?: string };
+	/** True after an answer, and after the page or the user closed the dialog in another way. */
+	closed: boolean;
+	once(event: "closed", handler: () => void): void;
+	handle(answer: { accept: boolean; userText?: string }): Promise<unknown>;
+}
+
+interface BidiConnection {
+	send(method: string, params: object): Promise<unknown>;
+	on<T>(event: string, handler: (params: T) => void): void;
+	emit(event: string, params: object): void;
+}
+
 /**
  * The parts of Puppeteer's BiDi implementation that its public types omit. The public API evaluates code only in
  * the page's own realm, where the page can replace DOM methods, and does not expose node IDs.
  */
 interface BidiFrame {
 	_id: string;
-	browsingContext: { on(event: "log", handler: (event: { entry: LogEntry }) => void): void };
+	browsingContext: {
+		on(event: "log", handler: (event: { entry: LogEntry }) => void): void;
+		on(event: "userprompt", handler: (event: { userPrompt: UserPrompt }) => void): void;
+	};
 	isolatedRealm(): {
 		createHandle(value: RemoteNode & { type: "node" }): ElementHandle<Element>;
 		realm: {
@@ -111,7 +129,21 @@ export function onLogEntry(frame: Frame, handler: (entry: LogEntry) => void) {
 	bidi(frame).browsingContext.on("log", ({ entry }) => handler(entry));
 }
 
+/** The dialog event of Puppeteer does not tell when the user closes the dialog. */
+export function onUserPrompt(frame: Frame, handler: (prompt: UserPrompt) => void) {
+	bidi(frame).browsingContext.on("userprompt", ({ userPrompt }) => handler(userPrompt));
+}
+
+/** Puppeteer has no API for downloads in the default browser context. */
+export function bidiConnection(browser: Browser) {
+	return (browser as unknown as { connection: BidiConnection }).connection;
+}
+
+export function frameId(frame: Frame) {
+	return bidi(frame)._id;
+}
+
 export function childFrame(parent: Frame, window: RemoteValue) {
 	if (window.type !== "window") return undefined;
-	return parent.childFrames().find((frame) => bidi(frame)._id === window.value.context);
+	return parent.childFrames().find((frame) => frameId(frame) === window.value.context);
 }

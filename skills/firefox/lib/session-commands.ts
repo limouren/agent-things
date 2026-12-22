@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type Command, Option } from "commander";
+import { type Command, InvalidArgumentError, Option } from "commander";
 import {
 	ensureFirefox,
 	FirefoxError,
@@ -9,16 +10,16 @@ import {
 	waitForExit,
 } from "./ipc.ts";
 import { printResult } from "./output.ts";
-import type { PingResult, SessionProfile } from "./protocol.ts";
+import type { PingResult, SessionOptions, SessionProfile } from "./protocol.ts";
 
-function runningSession({ profile, headless, pid, firefoxPid }: PingResult) {
+function runningSession({ profile, headless, downloadDir, pid, firefoxPid }: PingResult) {
 	if (!profile) {
 		throw new FirefoxError(
 			"An older version of this CLI started the running Firefox session. "
 			+ "Run `firefox stop`, then `firefox start`.",
 		);
 	}
-	return { status: "running" as const, profile, headless, pid, firefoxPid };
+	return { status: "running" as const, profile, headless, downloadDir, pid, firefoxPid };
 }
 
 type RunningSession = ReturnType<typeof runningSession>;
@@ -31,18 +32,25 @@ function describeProfile(profile: SessionProfile) {
 	}
 }
 
-function describeSession({ profile, headless, firefoxPid }: RunningSession) {
+function describeSession({ profile, headless, downloadDir, firefoxPid }: RunningSession) {
 	const mode = headless ? ", headless because no display was found" : "";
-	return `with ${describeProfile(profile)}${mode} (PID ${firefoxPid})`;
+	const downloads = downloadDir === undefined ? "" : `, downloads in ${downloadDir}`;
+	return `with ${describeProfile(profile)}${mode}${downloads} (PID ${firefoxPid})`;
 }
 
-async function startSession(profile: SessionProfile) {
-	const { started, ...running } = await ensureFirefox("interactive", profile);
+async function startSession({ profile, downloadDir }: SessionOptions) {
+	const { started, ...running } = await ensureFirefox("interactive", { profile, downloadDir });
 	const session = runningSession(running);
 	if (!isDeepStrictEqual(session.profile, profile)) {
 		throw new FirefoxError(
 			`Firefox is already running with ${describeProfile(session.profile)}, not ${describeProfile(profile)}. `
 			+ "Use the running session, or run `firefox stop` first.",
+		);
+	}
+	if (downloadDir !== undefined && session.downloadDir !== downloadDir) {
+		throw new FirefoxError(
+			`Firefox is already running with ${session.downloadDir ?? "the download settings of its profile"}, `
+			+ `not ${downloadDir}, for downloads. Use the running session, or run \`firefox stop\` first.`,
 		);
 	}
 	return { ...session, started };
@@ -67,6 +75,12 @@ async function stopSession() {
 	}
 }
 
+/** The working directory of the service differs from the caller's. */
+function parseDirectory(value: string) {
+	if (!value) throw new InvalidArgumentError("Use a path that is not empty.");
+	return resolve(value);
+}
+
 export function addSessionCommands(program: Command) {
 	const cleanOption = new Option("--no-profile", "use a clean profile").conflicts("profile");
 	// Commander reads "--no-profile" as "profile = false", which would hide a conflict with --profile.
@@ -78,12 +92,15 @@ export function addSessionCommands(program: Command) {
 		.description("start the shared Firefox session with a private copy of the default profile")
 		.option("--profile <name>", "copy the profile with this name instead")
 		.addOption(cleanOption)
-		.action(async ({ profile: name, noProfile }: { profile?: string; noProfile?: boolean }) => {
+		.option("--download-dir <path>", "save downloads in this directory instead of the one in the profile", parseDirectory)
+		.action(async (
+			{ profile: name, noProfile, downloadDir }: { profile?: string; noProfile?: boolean; downloadDir?: string },
+		) => {
 			const profile: SessionProfile = noProfile
 				? { type: "clean" }
 				: name === undefined ? { type: "default" } : { type: "named", name };
 			printResult(
-				await startSession(profile),
+				await startSession({ profile, downloadDir }),
 				(session) => `✓ Firefox ${session.started ? "started" : "is already running"} ${describeSession(session)}`,
 				program.opts(),
 			);

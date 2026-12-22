@@ -5,6 +5,11 @@ export type SessionProfile =
 	| { type: "named"; name: string }
 	| { type: "clean" };
 
+export interface SessionOptions {
+	profile: SessionProfile;
+	downloadDir?: string;
+}
+
 export interface PingResult {
 	kind: ServiceKind;
 	/** Missing if an older version of this CLI started the service. */
@@ -12,6 +17,8 @@ export interface PingResult {
 	pid: number;
 	firefoxPid: number;
 	headless: boolean;
+	/** Missing if Firefox uses the download settings of the profile. */
+	downloadDir?: string;
 	activeRequests?: number;
 }
 
@@ -82,10 +89,31 @@ export interface PickedElement {
 	parents: string;
 }
 
+export interface DialogInfo {
+	/** For example alert, confirm, prompt or beforeunload. */
+	type: string;
+	message: string;
+	/** The initial text of a prompt. */
+	defaultValue?: string;
+}
+
 export interface ActionResult {
 	tab: string;
-	/** Set if the action opened a dialog. The page does not continue until the dialog closes. */
-	dialog?: { type: string; message: string };
+	/** Set if the page shows a dialog. The page does not continue until the dialog closes. */
+	dialog?: DialogInfo;
+}
+
+export interface DownloadInfo {
+	id: string;
+	/** ISO 8601. */
+	time: string;
+	/** The name that Firefox suggested. The name in the path can differ. */
+	filename: string;
+	url: string;
+	/** Firefox does not tell whether a failed download had an error or was canceled. */
+	state: "in-progress" | "complete" | "failed";
+	/** Set if the download is complete. */
+	path?: string;
 }
 
 /** Exactly one of text, selector and url is set. */
@@ -168,14 +196,18 @@ export interface EventList<T> {
 	entries: T[];
 	/** The number of older entries that match but exceed the limit. */
 	omitted: number;
-	/** The number of older events that Firefox no longer keeps for this tab. */
+	/** The number of older events that are no longer kept. */
 	discarded: number;
 }
 
 type ActionParams = TabTarget & { target: ElementTarget };
 
 export interface BrowsingMethods {
-	open: { params: TabTarget & { url: string; newTab?: boolean }; result: { tab: string; url: string } };
+	open: {
+		params: TabTarget & { url: string; newTab?: boolean };
+		/** The download is set if the URL started one. The tab then keeps its page. */
+		result: ActionResult & { url: string; download?: string };
+	};
 	tabs: { params: Record<string, never>; result: TabInfo[] };
 	selectTab: { params: { tab: string }; result: { tab: string; url: string } };
 	closeTab: { params: { tab: string }; result: { tab: string } };
@@ -211,6 +243,13 @@ export interface BrowsingMethods {
 	};
 	getRequest: { params: { id: string }; result: NetworkRequestDetails & { tab: string } };
 	clearNetwork: { params: TabTarget; result: { tab: string } };
+	listDialogs: { params: Record<string, never>; result: (DialogInfo & { tab: string })[] };
+	/** The result has a dialog if the page opened another one. */
+	answerDialog: { params: TabTarget & { accept: boolean; text?: string }; result: ActionResult };
+	listDownloads: { params: { limit: number }; result: EventList<DownloadInfo> };
+	/** The result has all downloads that no earlier call returned. */
+	waitForDownloads: { params: { timeoutMs: number }; result: DownloadInfo[] };
+	clearDownloads: { params: Record<string, never>; result: { cleared: true } };
 	viewport: { params: TabTarget & { viewport: Viewport | null }; result: Viewport | null };
 	cookies: { params: TabTarget & { showValues?: boolean }; result: CookieInfo[] };
 }

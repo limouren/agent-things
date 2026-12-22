@@ -1,10 +1,12 @@
 import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { Browser, Dialog, Page } from "puppeteer-core";
+import type { Browser, Page } from "puppeteer-core";
 import { withTimeout } from "./browser-runtime.ts";
 import { extractContent } from "./content.ts";
 import type { Diagnostics } from "./diagnostics.ts";
+import type { Dialogs } from "./dialogs.ts";
+import type { Downloads } from "./downloads.ts";
 import {
 	actionTarget,
 	checkUploadFile,
@@ -54,6 +56,11 @@ const METHODS: Record<keyof BrowsingMethods, true> = {
 	listNetwork: true,
 	getRequest: true,
 	clearNetwork: true,
+	listDialogs: true,
+	answerDialog: true,
+	listDownloads: true,
+	waitForDownloads: true,
+	clearDownloads: true,
 	viewport: true,
 	cookies: true,
 };
@@ -76,23 +83,27 @@ async function installWebDriverMask(page: Page) {
 export class BrowsingSession implements BrowsingHandlers {
 	#browser: Browser;
 	#diagnostics: Diagnostics;
+	#dialogs: Dialogs;
+	#downloads: Downloads;
 	#maskWebDriver: boolean;
 	#tabIds = new WeakMap<Page, string>();
 	#tabCount = 0;
 	#selected: Page | undefined;
 	#targets = new ElementTargets();
 	#uploadDir: string | undefined;
-	/** Tabs whose last action did not end yet, usually because of a dialog. */
+	/** Tabs whose last action did not end yet. */
 	#blockedPages = new WeakSet<Page>();
 
 	/** Set uploadDir if Firefox can read files only from there. */
 	constructor(
 		browser: Browser,
-		diagnostics: Diagnostics,
+		{ diagnostics, dialogs, downloads }: { diagnostics: Diagnostics; dialogs: Dialogs; downloads: Downloads },
 		{ maskWebDriver, uploadDir }: { maskWebDriver: boolean; uploadDir?: string },
 	) {
 		this.#browser = browser;
 		this.#diagnostics = diagnostics;
+		this.#dialogs = dialogs;
+		this.#downloads = downloads;
 		this.#maskWebDriver = maskWebDriver;
 		this.#uploadDir = uploadDir;
 	}
@@ -146,9 +157,16 @@ export class BrowsingSession implements BrowsingHandlers {
 	async open({ url, ...target }: BrowsingMethods["open"]["params"]) {
 		const pageUrl = parsePageUrl(url);
 		const page = await this.#pageToOpenIn(target);
+		this.#dialogs.requireNone(page);
 		if (this.#maskWebDriver) await installWebDriverMask(page);
-		await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
-		return { tab: this.#tabId(page), url: page.url() };
+		const earlierDownload = this.#downloads.latestIn(page);
+		const dialog = await this.#dialogs.runUntilDialog(
+			page,
+			page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }),
+		);
+		const latestDownload = this.#downloads.latestIn(page);
+		const download = latestDownload === earlierDownload ? undefined : latestDownload;
+		return { tab: this.#tabId(page), url: page.url(), dialog, download };
 	}
 
 	async tabs() {
@@ -190,10 +208,10 @@ export class BrowsingSession implements BrowsingHandlers {
 		const page = await this.#targetPage(tab);
 		const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 		const outputPath = path ?? join(tmpdir(), `firefox-screenshot-${timestamp}.png`);
-		if (ref !== undefined) {
-			await (await this.#targets.resolve(page, { ref })).screenshot({ path: outputPath });
-		} else if (selector !== undefined) {
-			await (await this.#targets.resolve(page, { selector })).screenshot({ path: outputPath });
+		const target = ref !== undefined ? { ref } : selector !== undefined ? { selector } : undefined;
+		if (target) {
+			const element = await this.#targets.resolve(page, target);
+			await this.#dialogs.runWithoutDialog(page, () => element.screenshot({ path: outputPath }));
 		} else {
 			await page.screenshot({ path: outputPath, fullPage });
 		}
@@ -210,6 +228,7 @@ export class BrowsingSession implements BrowsingHandlers {
 
 	async pick({ tab, message, timeoutMs }: BrowsingMethods["pick"]["params"], signal: AbortSignal) {
 		const page = await this.#targetPage(tab);
+		this.#dialogs.requireNone(page);
 		// The user must see the prompt.
 		await page.bringToFront();
 		await this.#targets.pruneIfLarge(page);
@@ -228,24 +247,16 @@ export class BrowsingSession implements BrowsingHandlers {
 	async #act({ tab }: TabTarget, action: (page: Page) => Promise<void>): Promise<ActionResult> {
 		const page = await this.#targetPage(tab);
 		// Firefox would hold back the input and send it later, when the page can be different.
+		this.#dialogs.requireNone(page);
 		if (this.#blockedPages.has(page)) {
-			throw new FirefoxError(
-				"An earlier action still blocks this tab, usually because of a dialog. Close the dialog in Firefox first.",
-			);
+			throw new FirefoxError("An earlier action still runs in this tab. Try again later, or use a different tab.");
 		}
-		const { promise: dialogOpened, resolve: onDialog } = Promise.withResolvers<Dialog>();
-		page.once("dialog", onDialog);
 		this.#blockedPages.add(page);
 		const acting = showPage(page)
 			.then(() => action(page))
-			.then(() => undefined)
 			.finally(() => this.#blockedPages.delete(page));
-		try {
-			const dialog = await withTimeout(Promise.race([acting, dialogOpened]), 60_000, "The action");
-			return { tab: this.#tabId(page), dialog: dialog && { type: dialog.type(), message: dialog.message() } };
-		} finally {
-			page.off("dialog", onDialog);
-		}
+		const dialog = await withTimeout(this.#dialogs.runUntilDialog(page, acting), 60_000, "The action");
+		return { tab: this.#tabId(page), dialog };
 	}
 
 	async click({ tab, target }: BrowsingMethods["click"]["params"]) {
@@ -296,6 +307,7 @@ export class BrowsingSession implements BrowsingHandlers {
 
 	async wait({ tab, condition, timeoutMs }: BrowsingMethods["wait"]["params"], signal: AbortSignal) {
 		const page = await this.#targetPage(tab);
+		this.#dialogs.requireNone(page);
 		await waitUntil(page, condition, { timeoutMs, signal });
 		return { tab: this.#tabId(page), url: page.url() };
 	}
@@ -327,9 +339,31 @@ export class BrowsingSession implements BrowsingHandlers {
 		return { tab: this.#tabId(page) };
 	}
 
+	async listDialogs() {
+		return this.#dialogs.list().map(({ page, dialog }) => ({ tab: this.#tabId(page), ...dialog }));
+	}
+
+	async answerDialog({ tab, ...answer }: BrowsingMethods["answerDialog"]["params"]) {
+		const page = await this.#targetPage(tab);
+		return { tab: this.#tabId(page), dialog: await this.#dialogs.answer(page, answer) };
+	}
+
+	async listDownloads({ limit }: BrowsingMethods["listDownloads"]["params"]) {
+		return this.#downloads.list(limit);
+	}
+
+	async waitForDownloads({ timeoutMs }: BrowsingMethods["waitForDownloads"]["params"], signal: AbortSignal) {
+		return this.#downloads.wait({ timeoutMs, signal });
+	}
+
+	async clearDownloads() {
+		this.#downloads.clear();
+		return { cleared: true as const };
+	}
+
 	async viewport({ tab, viewport }: BrowsingMethods["viewport"]["params"]) {
 		const page = await this.#targetPage(tab);
-		await page.setViewport(viewport);
+		await this.#dialogs.runWithoutDialog(page, () => page.setViewport(viewport));
 		return page.viewport();
 	}
 

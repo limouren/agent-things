@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { type Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { browse, parseTimeout, tabOption } from "./browsing-commands.ts";
-import { printResult } from "./output.ts";
+import { describeDialog, hideText, printResult } from "./output.ts";
 import type { ActionResult, ElementTarget, TabTarget, WaitCondition } from "./protocol.ts";
 
 const TARGET_HELP = "reference from snapshot or pick, or css=SELECTOR that matches exactly one element";
@@ -26,21 +26,10 @@ function targetName({ ref, selector }: ElementTarget) {
 	return ref ?? selector;
 }
 
-/** Replaces the messages of commander that show arguments, because the text can be a secret. */
-function hideText(error: CommanderError) {
-	const message = {
-		"commander.unknownOption": "unknown option. If the text starts with a dash, put -- before the target.",
-		"commander.excessArguments": "too many arguments. Put quotes around the text.",
-	}[error.code];
-	throw message ? new CommanderError(error.exitCode, error.code, message) : error;
-}
-
 export function addInteractionCommands(program: Command) {
 	const printAction = (result: ActionResult, summary: string) => printResult(
 		result,
-		({ dialog }) => dialog
-			? `✓ ${summary}\nThe page shows a dialog (${dialog.type}): ${dialog.message}\nClose it in Firefox before you continue.`
-			: `✓ ${summary}`,
+		({ dialog }) => [`✓ ${summary}`, ...(dialog ? [describeDialog(dialog)] : [])].join("\n"),
 		program.opts(),
 	);
 

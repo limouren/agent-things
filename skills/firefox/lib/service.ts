@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { chmod, rm } from "node:fs/promises";
+import { chmod, mkdir, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Browser } from "puppeteer-core";
@@ -8,9 +8,11 @@ import { BrowsingSession } from "./browsing.ts";
 import { CACHE_DIR } from "./cache.ts";
 import { loadAndExtractContent } from "./content.ts";
 import { Diagnostics } from "./diagnostics.ts";
+import { Dialogs } from "./dialogs.ts";
+import { Downloads } from "./downloads.ts";
 import { prepareProfile } from "./firefox.ts";
 import { FirefoxError, FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
-import type { PingResult, ServiceKind, SessionProfile } from "./protocol.ts";
+import type { BrowsingMethods, PingResult, ServiceKind, SessionOptions } from "./protocol.ts";
 
 function positiveInteger(value: string | undefined, fallback: number) {
 	const parsed = Number(value);
@@ -52,7 +54,7 @@ function parseKind(value: string | undefined): ServiceKind {
 }
 
 const kind = parseKind(process.argv[2]);
-const profile: SessionProfile = JSON.parse(process.argv[3]);
+const { profile, downloadDir }: SessionOptions = JSON.parse(process.argv[3]);
 const idleMs = positiveInteger(process.env.FIREFOX_CONTENT_IDLE_MS, 60_000);
 const contentConcurrency = positiveInteger(process.env.FIREFOX_CONTENT_CONCURRENCY, 4);
 const contentTimeoutMs = positiveInteger(process.env.FIREFOX_CONTENT_TIMEOUT_MS, 60_000);
@@ -69,6 +71,14 @@ let stopping: Promise<void> | undefined;
 let idleTimer: NodeJS.Timeout | undefined;
 let activeContentRequests = 0;
 let interactiveQueue: Promise<unknown> = Promise.resolve();
+/** These methods must work while another command waits, for example for the user or for a page that shows a dialog. */
+const CONCURRENT_METHODS = new Set<keyof BrowsingMethods>([
+	"listDialogs",
+	"answerDialog",
+	"listDownloads",
+	"waitForDownloads",
+	"clearDownloads",
+]);
 const contentSlots = new Semaphore(contentConcurrency);
 
 function logError(error: unknown) {
@@ -138,6 +148,7 @@ function ping(): PingResult {
 		pid: process.pid,
 		firefoxPid: firefoxProc.pid!,
 		headless,
+		downloadDir,
 		activeRequests: kind === "content" ? activeContentRequests : undefined,
 	};
 }
@@ -164,6 +175,7 @@ async function dispatch(method: string, params: any, clientSignal: AbortSignal):
 	}
 
 	if (!browsing.handles(method)) throw new Error(`Unknown interactive method: ${method}`);
+	if (CONCURRENT_METHODS.has(method)) return browsing[method](params, clientSignal);
 	const job = interactiveQueue.then((): Promise<unknown> => {
 		clientSignal.throwIfAborted();
 		return browsing[method](params, clientSignal);
@@ -208,11 +220,17 @@ function handleConnection(socket: Socket) {
 }
 
 async function start() {
+	if (downloadDir !== undefined) await mkdir(downloadDir, { recursive: true });
 	await prepareProfile(profileDir, profile);
-	const firefox = await launchFirefox({ headless: kind === "content", profileDir });
+	const firefox = await launchFirefox({ headless: kind === "content", profileDir, downloadDir });
 	({ browser, proc: firefoxProc, headless } = firefox);
 	if (kind === "interactive") {
-		browsing = new BrowsingSession(browser, await Diagnostics.attach(browser), {
+		const watchers = {
+			diagnostics: await Diagnostics.attach(browser),
+			dialogs: await Dialogs.attach(browser),
+			downloads: await Downloads.attach(browser, downloadDir),
+		};
+		browsing = new BrowsingSession(browser, watchers, {
 			maskWebDriver,
 			uploadDir: firefox.sandboxed ? join(profileDir, "uploads") : undefined,
 		});

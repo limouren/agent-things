@@ -48,8 +48,10 @@ function bidiEndpoint(proc: ChildProcess) {
 	});
 }
 
-export async function launchFirefox({ headless, profileDir }: { headless: boolean; profileDir: string }) {
-	const launcher = findFirefoxLauncher(profileDir);
+export async function launchFirefox(
+	{ headless, profileDir, downloadDir }: { headless: boolean; profileDir: string; downloadDir?: string },
+) {
+	const launcher = findFirefoxLauncher(profileDir, downloadDir);
 	if (!headless && !hasDisplay()) {
 		console.error("⚠ No DISPLAY or WAYLAND_DISPLAY; starting Firefox headless");
 		headless = true;

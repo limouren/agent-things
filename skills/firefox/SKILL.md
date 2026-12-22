@@ -22,11 +22,12 @@ npm install
 {baseDir}/firefox start                  # Copy the default Firefox profile
 {baseDir}/firefox start --profile Work   # Copy a named profile
 {baseDir}/firefox start --no-profile     # Start with a clean profile
+{baseDir}/firefox start --download-dir ./files   # Save downloads in this directory
 {baseDir}/firefox status                 # Show the profile, display mode and process
 {baseDir}/firefox stop                   # Stop Firefox and delete the private profile copy
 ```
 
-Firefox stays running and processes browser operations in order. Commands report an error if it has not been started. `start` fails if Firefox is already running with a different profile. Use the running session, or stop it first.
+Firefox stays running and processes browser operations in order. Commands report an error if it has not been started. `start` fails if Firefox is already running with a different profile or download directory. Use the running session, or stop it first.
 
 On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla.firefox`. If `DISPLAY` and `WAYLAND_DISPLAY` are both unset, the interactive Firefox starts headless, and `pick` fails.
 
@@ -42,7 +43,7 @@ On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla
 
 URLs must be complete. `javascript:` URLs are not allowed.
 
-Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to it. The commands `status`, `tabs`, `read URL` and `network get` do not take this option.
+Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to it. The commands `status`, `tabs`, `read URL`, `network get`, `dialog status` and `downloads` do not take this option.
 
 If the selected tab closes and one tab remains, commands use that tab. If several tabs remain, select one first; `open` uses a new tab instead.
 
@@ -108,7 +109,22 @@ Identify an element with a reference from `snapshot` or `pick`, or with `css=SEL
 
 If the page does not have the focus, an action shows its tab first. `fill`, `type` and `key` fail if the focus stays outside the page, for example because the user clicked the address bar. Ask the user to click in the page, or open the URL with `--new`.
 
-If an action opens a dialog, the command ends and shows the message. Close the dialog in Firefox before you use more actions in that tab.
+### Answer dialogs
+
+```bash
+{baseDir}/firefox dialog                    # List the open dialogs of all tabs
+{baseDir}/firefox dialog accept
+{baseDir}/firefox dialog accept 'New name'  # Answer a prompt
+{baseDir}/firefox dialog dismiss            # Cancel
+```
+
+If an action or `open` causes a dialog, the command ends and shows the message. Answer the dialog before you continue in that tab. Until then, actions, `open`, `wait`, `viewport`, `pick` and screenshots of one element fail.
+
+- A page can open a dialog after the command ended. If a command reports a dialog, answer it and run the command again.
+- If the answer causes another dialog, the command shows it.
+- Without a text, `accept` keeps the default value of a prompt. If the text starts with a dash, put `--` before it.
+- A dialog of type `beforeunload` asks whether to leave the page. `accept` leaves, `dismiss` stays.
+- For a dialog in a tab that is not selected, add `--tab ID`.
 
 ### Wait for a change
 
@@ -119,12 +135,30 @@ If an action opens a dialog, the command ends and shows the message. Close the d
 {baseDir}/firefox wait --url '/dashboard' --timeout 60   # Default: 30 seconds
 ```
 
-Use one of `--text`, `--selector` and `--url`. The command fails if the time runs out. Other commands for this Firefox wait until it ends.
+Use one of `--text`, `--selector` and `--url`. The command fails if the time runs out or the page opens a dialog. Other commands for this Firefox wait until it ends, except `dialog` and `downloads`.
 
 - `--text` finds visible text in the page and its frames. It ignores letter case, and does not search the values of fields.
 - `--selector` needs at least one visible element that matches in the main document.
 - `--url` needs a URL that contains the text.
 - `--gone` waits until the text or element is not visible.
+
+### Download files
+
+```bash
+{baseDir}/firefox click e14                       # Start a download, for example with a link
+{baseDir}/firefox downloads wait                  # Wait for the end and print the path
+{baseDir}/firefox downloads wait --timeout 300    # Default: 60 seconds
+{baseDir}/firefox downloads                       # List downloads and their state
+{baseDir}/firefox downloads clear                 # Clear the list; keep the files
+```
+
+`downloads wait` waits until at least one download started and all downloads ended. It lists each download only once. It succeeds even if a download failed, so check the state: `in-progress`, `complete` or `failed`. Firefox reports a canceled download as `failed`.
+
+- Without `--download-dir`, Firefox uses the download settings of the profile. To use a different directory, stop Firefox and start it again with this option.
+- Firefox can change the name of a file if the name is already in use. Use the path from the output.
+- If `open` starts a download, the tab keeps its page.
+- The list contains the downloads of all tabs since the start of the session. Firefox does not report how much of a file it received.
+- `downloads clear` keeps downloads that are in progress in the list.
 
 ### Find console errors and failed requests
 
@@ -186,7 +220,7 @@ The setting stays on the tab until you reset it. Tabs that you open later use th
 
 Shows the tab and prints a reference, the HTML and the parents of each element that the user picks. The user can click one element, Cmd/Ctrl+click several elements, press Enter to finish, or press Escape to cancel.
 
-Other commands for this Firefox wait until the pick ends. It also ends if the time runs out, the page navigates or you stop the command. The user can pick inside open shadow DOM, but not inside frames.
+Other commands for this Firefox wait until the pick ends, except `dialog` and `downloads`. It also ends if the time runs out, the page navigates or you stop the command. The user can pick inside open shadow DOM, but not inside frames.
 
 ## Headless Content Extraction
 

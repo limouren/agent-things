@@ -22,13 +22,13 @@ function parseRequestId(value: string) {
 	return value;
 }
 
-function limitOption() {
+export function limitOption() {
 	return new Option("--limit <count>", "maximum number of entries; the newest are kept")
 		.argParser(parseCount)
 		.default(DEFAULT_LIMIT);
 }
 
-function timeOfDay(time: string) {
+export function timeOfDay(time: string) {
 	return time.slice(time.indexOf("T") + 1);
 }
 
@@ -63,7 +63,7 @@ function describeRequestDetails(request: NetworkRequestDetails & { tab: string }
 	return [...lines(fields), ...section("headers", headers), ...section("timings", timings)].join("\n");
 }
 
-function describeList<T>(describe: (entry: T) => string, emptyMessage: string) {
+export function describeList<T>(describe: (entry: T) => string, emptyMessage: string) {
 	return ({ entries, omitted, discarded }: EventList<T>) => [
 		...(discarded > 0 ? [`… Firefox recorded ${discarded} older entries, but they were discarded.`] : []),
 		...(omitted > 0 ? [`… ${omitted} older entries match. Increase --limit to list them.`] : []),

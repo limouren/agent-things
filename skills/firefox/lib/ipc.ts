@@ -13,7 +13,7 @@ import type {
 	ServiceMethods,
 	ServiceRequest,
 	ServiceResponse,
-	SessionProfile,
+	SessionOptions,
 } from "./protocol.ts";
 
 const RUNTIME_DIR = join(CACHE_DIR, "runtime");
@@ -206,12 +206,12 @@ async function startupFailure(kind: ServiceKind, logPath: string) {
 	return new FirefoxError(detail || `${firefoxName(kind)} failed to start; see ${logPath}`);
 }
 
-async function startService(kind: ServiceKind, profile: SessionProfile) {
+async function startService(kind: ServiceKind, options: SessionOptions) {
 	if (process.platform !== "win32") await rm(serviceSocketPath(kind), { force: true });
 
 	const logPath = join(RUNTIME_DIR, `${kind}.log`);
 	const log = await open(logPath, "w", 0o600);
-	const child = spawn(process.execPath, [SERVICE_PATH, kind, JSON.stringify(profile)], {
+	const child = spawn(process.execPath, [SERVICE_PATH, kind, JSON.stringify(options)], {
 		detached: true,
 		stdio: ["ignore", log.fd, log.fd],
 	});
@@ -229,7 +229,7 @@ async function startService(kind: ServiceKind, profile: SessionProfile) {
 
 export async function ensureFirefox(
 	kind: ServiceKind,
-	profile: SessionProfile = { type: "clean" },
+	options: SessionOptions = { profile: { type: "clean" } },
 ): Promise<PingResult & { started: boolean }> {
 	const running = await pingFirefox(kind);
 	if (running) return { ...running, started: false };
@@ -238,7 +238,7 @@ export async function ensureFirefox(
 	try {
 		const startedByOther = await pingFirefox(kind);
 		if (startedByOther) return { ...startedByOther, started: false };
-		return { ...await startService(kind, profile), started: true };
+		return { ...await startService(kind, options), started: true };
 	} finally {
 		await release();
 	}
