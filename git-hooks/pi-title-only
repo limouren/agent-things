@@ -1,6 +1,19 @@
 #!/bin/sh
 
-[ "${PI_CODING_AGENT:-}" = true ] || exit 0
+is_roam_agent() {
+    # Roam's Bash tool runs under a worker without a controlling terminal.
+    # Leave interactive shells alone, including terminals opened inside Roam.
+    [ -d /proc/self ] && [ "$(ps -o tty= -p "$$")" = '?' ] || return 1
+
+    pid=$PPID
+    while [ "$pid" -gt 1 ] && [ -r "/proc/$pid/cmdline" ]; do
+        grep -zq '/@earendil-works/pi-roam/dist/worker\.js$' "/proc/$pid/cmdline" && return 0
+        pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status") || return 1
+    done
+    return 1
+}
+
+[ "${PI_CODING_AGENT:-}" = true ] || is_roam_agent || exit 0
 
 awk '
     /[^[:space:]]/ && ++lines > 1 {
