@@ -1,0 +1,10 @@
+#!/bin/sh
+
+[ "${PI_CODING_AGENT:-}" = true ] || exit 0
+
+awk '
+    /[^[:space:]]/ && ++lines > 1 {
+        print "Use a single-line title only. Remove the description and trailers."
+        exit 1
+    }
+' "$1" >&2
