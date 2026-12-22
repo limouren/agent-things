@@ -90,10 +90,18 @@ export async function isolatedSession(t: TestContext) {
 	return cacheDir;
 }
 
-/** Serves test/fixtures on a local port and returns the base URL. */
+/** Serves test/fixtures, /redirect and /disconnect on a local port and returns the base URL. */
 export async function serveFixtures(t: TestContext) {
 	const server = createServer(async (request, response) => {
 		const { pathname } = new URL(request.url!, "http://localhost");
+		if (pathname === "/disconnect") {
+			request.socket.destroy();
+			return;
+		}
+		if (pathname === "/redirect") {
+			response.writeHead(302, { location: "/page.html?token=secret-value", "set-cookie": "id=secret-value" }).end();
+			return;
+		}
 		try {
 			const body = await readFile(join(FIXTURES_DIR, pathname));
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(body);

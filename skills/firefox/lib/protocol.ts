@@ -120,6 +120,58 @@ export interface CookieInfo {
 	secure: boolean;
 }
 
+export type ConsoleLevel = "debug" | "info" | "warn" | "error";
+
+export interface ConsoleEntry {
+	/** ISO 8601. */
+	time: string;
+	level: ConsoleLevel;
+	/** Exceptions are errors that the page did not catch, and errors that Firefox reports about the page. */
+	type: "console" | "exception";
+	text: string;
+	stack: string[];
+}
+
+export interface NetworkRequest {
+	id: string;
+	/** ISO 8601. */
+	time: string;
+	method: string;
+	url: string;
+	/** A request that ends with an HTTP error is finished, not failed. */
+	state: "pending" | "finished" | "failed";
+	status?: number;
+	/** The reason that Firefox gives for a failed request. */
+	failure?: string;
+	durationMs?: number;
+}
+
+export interface NetworkTimings {
+	dnsMs?: number;
+	/** Includes TLS. */
+	connectMs?: number;
+	waitMs?: number;
+	downloadMs?: number;
+}
+
+export interface NetworkRequestDetails extends NetworkRequest {
+	/** The ID of the request that redirected to this one. */
+	redirectedFrom?: string;
+	fromCache?: boolean;
+	/** Response headers that do not contain credentials. */
+	headers?: Record<string, string>;
+	timings?: NetworkTimings;
+}
+
+export interface EventList<T> {
+	/** Oldest first. */
+	entries: T[];
+	/** The number of older entries that match but exceed the limit. */
+	omitted: number;
+	/** The number of older events that Firefox no longer keeps for this tab. */
+	discarded: number;
+}
+
 type ActionParams = TabTarget & { target: ElementTarget };
 
 export interface BrowsingMethods {
@@ -147,6 +199,18 @@ export interface BrowsingMethods {
 		params: TabTarget & { condition: WaitCondition; timeoutMs: number };
 		result: { tab: string; url: string };
 	};
+	listConsole: {
+		params: TabTarget & { level?: ConsoleLevel; limit: number };
+		result: EventList<ConsoleEntry> & { tab: string };
+	};
+	clearConsole: { params: TabTarget; result: { tab: string } };
+	listNetwork: {
+		/** The status is a number such as "404", or a class such as "4xx". */
+		params: TabTarget & { failed?: boolean; status?: string; method?: string; url?: string; limit: number };
+		result: EventList<NetworkRequest> & { tab: string };
+	};
+	getRequest: { params: { id: string }; result: NetworkRequestDetails & { tab: string } };
+	clearNetwork: { params: TabTarget; result: { tab: string } };
 	viewport: { params: TabTarget & { viewport: Viewport | null }; result: Viewport | null };
 	cookies: { params: TabTarget & { showValues?: boolean }; result: CookieInfo[] };
 }

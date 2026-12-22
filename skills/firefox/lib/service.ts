@@ -7,6 +7,7 @@ import { launchFirefox, stopFirefox, withTimeout } from "./browser-runtime.ts";
 import { BrowsingSession } from "./browsing.ts";
 import { CACHE_DIR } from "./cache.ts";
 import { loadAndExtractContent } from "./content.ts";
+import { Diagnostics } from "./diagnostics.ts";
 import { prepareProfile } from "./firefox.ts";
 import { FirefoxError, FirefoxUnavailableError, serviceSocketPath } from "./ipc.ts";
 import type { PingResult, ServiceKind, SessionProfile } from "./protocol.ts";
@@ -210,10 +211,12 @@ async function start() {
 	await prepareProfile(profileDir, profile);
 	const firefox = await launchFirefox({ headless: kind === "content", profileDir });
 	({ browser, proc: firefoxProc, headless } = firefox);
-	browsing = new BrowsingSession(browser, {
-		maskWebDriver,
-		uploadDir: firefox.sandboxed ? join(profileDir, "uploads") : undefined,
-	});
+	if (kind === "interactive") {
+		browsing = new BrowsingSession(browser, await Diagnostics.attach(browser), {
+			maskWebDriver,
+			uploadDir: firefox.sandboxed ? join(profileDir, "uploads") : undefined,
+		});
+	}
 	firefoxProc.once("exit", () => shutdown());
 
 	const listener = createServer(handleConnection);

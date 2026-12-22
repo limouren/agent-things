@@ -42,7 +42,7 @@ On Linux, the skill uses a native `firefox` first, then the Flatpak `org.mozilla
 
 URLs must be complete. `javascript:` URLs are not allowed.
 
-Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to it. The commands `status`, `tabs` and `read URL` do not take this option.
+Commands use the selected tab. A tab keeps its ID until it closes. To use a different tab for one command, add `--tab ID` to it. The commands `status`, `tabs`, `read URL` and `network get` do not take this option.
 
 If the selected tab closes and one tab remains, commands use that tab. If several tabs remain, select one first; `open` uses a new tab instead.
 
@@ -125,6 +125,27 @@ Use one of `--text`, `--selector` and `--url`. The command fails if the time run
 - `--selector` needs at least one visible element that matches in the main document.
 - `--url` needs a URL that contains the text.
 - `--gone` waits until the text or element is not visible.
+
+### Find console errors and failed requests
+
+```bash
+{baseDir}/firefox console                        # Console messages and page errors
+{baseDir}/firefox console --level error          # Only errors; warn also includes errors
+{baseDir}/firefox console clear
+{baseDir}/firefox network                        # Requests with their IDs
+{baseDir}/firefox network --failed               # No complete response, for example a refused connection
+{baseDir}/firefox network --status 4xx           # HTTP errors; or one status, for example 404
+{baseDir}/firefox network --method POST --url /api/
+{baseDir}/firefox network get r12                # Selected response headers, redirect and timings
+{baseDir}/firefox network clear
+```
+
+Firefox records these events for each tab from the moment that the tab opens. They stay after navigation, and are deleted when the tab closes. To see only the effect of one action, clear the list before the action.
+
+- Lists show the newest 50 entries. To list more, use `--limit`. Firefox keeps the newest 500 messages and 1,000 requests of each tab.
+- An HTTP error is a finished request. `--failed` does not list it.
+- Times are in UTC.
+- Bodies, cookies and most headers are not recorded. User names, passwords and parameters that appear to hold secrets are removed from URLs. Other text that the page logs is shown, and can contain secrets.
 
 ### Screenshot
 

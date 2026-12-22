@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>Diagnostics</title>
+		<link rel="icon" href="data:,">
+		<script>
+			console.log("Loading", { step: 1, password: "secret-value" });
+			console.warn("Slow response from /api?access_token=secret-value&page=2");
+			console.error("Save failed:", new TypeError("no network"));
+		</script>
+	</head>
+	<body>
+		<iframe srcdoc="<script>console.info('Inside frame')</script>"></iframe>
+		<button id="many">Log many messages</button>
+		<p id="state">Waiting</p>
+		<script>
+			document.getElementById("many").onclick = () => {
+				for (let count = 1; count <= 600; count += 1) console.log(`Message ${count}`);
+			};
+			const request = (path, options) => fetch(new URL(path, location.origin), options).catch(() => {});
+			Promise.all([
+				request("/missing?token=secret-value", { method: "POST", body: "secret-value" }),
+				request("/disconnect"),
+				request("/redirect"),
+			]).then(() => {
+				document.getElementById("state").textContent = "Requests ended";
+				throw new RangeError("Not handled");
+			});
+		</script>
+	</body>
+</html>

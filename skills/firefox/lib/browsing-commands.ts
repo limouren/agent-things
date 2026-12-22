@@ -50,7 +50,7 @@ function parsePositiveNumber(value: string) {
 	return number;
 }
 
-function parseCount(value: string) {
+export function parseCount(value: string) {
 	const count = parsePositiveNumber(value);
 	if (!Number.isInteger(count)) throw new InvalidArgumentError("Use a whole number.");
 	return count;

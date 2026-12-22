@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import type { Browser, Dialog, Page } from "puppeteer-core";
 import { withTimeout } from "./browser-runtime.ts";
 import { extractContent } from "./content.ts";
+import type { Diagnostics } from "./diagnostics.ts";
 import {
 	actionTarget,
 	checkUploadFile,
@@ -48,6 +49,11 @@ const METHODS: Record<keyof BrowsingMethods, true> = {
 	drag: true,
 	upload: true,
 	wait: true,
+	listConsole: true,
+	clearConsole: true,
+	listNetwork: true,
+	getRequest: true,
+	clearNetwork: true,
 	viewport: true,
 	cookies: true,
 };
@@ -69,6 +75,7 @@ async function installWebDriverMask(page: Page) {
 /** Runs page operations in the tabs of the interactive Firefox. */
 export class BrowsingSession implements BrowsingHandlers {
 	#browser: Browser;
+	#diagnostics: Diagnostics;
 	#maskWebDriver: boolean;
 	#tabIds = new WeakMap<Page, string>();
 	#tabCount = 0;
@@ -79,8 +86,13 @@ export class BrowsingSession implements BrowsingHandlers {
 	#blockedPages = new WeakSet<Page>();
 
 	/** Set uploadDir if Firefox can read files only from there. */
-	constructor(browser: Browser, { maskWebDriver, uploadDir }: { maskWebDriver: boolean; uploadDir?: string }) {
+	constructor(
+		browser: Browser,
+		diagnostics: Diagnostics,
+		{ maskWebDriver, uploadDir }: { maskWebDriver: boolean; uploadDir?: string },
+	) {
 		this.#browser = browser;
+		this.#diagnostics = diagnostics;
 		this.#maskWebDriver = maskWebDriver;
 		this.#uploadDir = uploadDir;
 	}
@@ -286,6 +298,33 @@ export class BrowsingSession implements BrowsingHandlers {
 		const page = await this.#targetPage(tab);
 		await waitUntil(page, condition, { timeoutMs, signal });
 		return { tab: this.#tabId(page), url: page.url() };
+	}
+
+	async listConsole({ tab, ...filter }: BrowsingMethods["listConsole"]["params"]) {
+		const page = await this.#targetPage(tab);
+		return { tab: this.#tabId(page), ...this.#diagnostics.listConsole(page, filter) };
+	}
+
+	async clearConsole({ tab }: TabTarget) {
+		const page = await this.#targetPage(tab);
+		this.#diagnostics.clearConsole(page);
+		return { tab: this.#tabId(page) };
+	}
+
+	async listNetwork({ tab, ...filter }: BrowsingMethods["listNetwork"]["params"]) {
+		const page = await this.#targetPage(tab);
+		return { tab: this.#tabId(page), ...this.#diagnostics.listNetwork(page, filter) };
+	}
+
+	async getRequest({ id }: BrowsingMethods["getRequest"]["params"]) {
+		const { page, request } = this.#diagnostics.findRequest(id);
+		return { tab: this.#tabId(page), ...request };
+	}
+
+	async clearNetwork({ tab }: TabTarget) {
+		const page = await this.#targetPage(tab);
+		this.#diagnostics.clearNetwork(page);
+		return { tab: this.#tabId(page) };
 	}
 
 	async viewport({ tab, viewport }: BrowsingMethods["viewport"]["params"]) {

@@ -21,12 +21,30 @@ type CallResult =
 	| { type: "success"; result: { value: [{ type: "string"; value: string }, ...RemoteValue[]] } }
 	| { type: "exception"; exceptionDetails: { text: string } };
 
+export interface LogValue {
+	type: string;
+	/** An array for lists and objects. The entries of an object are pairs. Missing if Firefox does not serialize it. */
+	value?: unknown;
+}
+
+export interface LogEntry {
+	type: "console" | "javascript";
+	/** Only for console messages. */
+	method?: string;
+	args?: LogValue[];
+	level: "debug" | "info" | "warn" | "error";
+	text: string | null;
+	timestamp: number;
+	stackTrace?: { callFrames: { functionName: string; url: string; lineNumber: number; columnNumber: number }[] };
+}
+
 /**
  * The parts of Puppeteer's BiDi implementation that its public types omit. The public API evaluates code only in
  * the page's own realm, where the page can replace DOM methods, and does not expose node IDs.
  */
 interface BidiFrame {
 	_id: string;
+	browsingContext: { on(event: "log", handler: (event: { entry: LogEntry }) => void): void };
 	isolatedRealm(): {
 		createHandle(value: RemoteNode & { type: "node" }): ElementHandle<Element>;
 		realm: {
@@ -86,6 +104,11 @@ export function frameInput(page: Page, frame: Frame) {
 	const createLike = <T extends object>(device: T) =>
 		new (device.constructor as new (page: typeof inputPage) => T)(inputPage);
 	return { mouse: createLike(page.mouse), keyboard: createLike(page.keyboard) };
+}
+
+/** The console event of Puppeteer omits the time and the message of logged errors. */
+export function onLogEntry(frame: Frame, handler: (entry: LogEntry) => void) {
+	bidi(frame).browsingContext.on("log", ({ entry }) => handler(entry));
 }
 
 export function childFrame(parent: Frame, window: RemoteValue) {
