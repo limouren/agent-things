@@ -50,12 +50,17 @@ Get an API key at: https://help.figma.com/hc/en-us/articles/8085703771159-Manage
 
 ### firefox
 
-Firefox browser automation via WebDriver BiDi. Inspired by [browser-tools](https://github.com/badlogic/pi-skills/tree/main/browser-tools).
+A command-line tool to browse, read pages, and test frontends in Firefox via WebDriver BiDi. Agents and the user can share one visible session. Inspired by [browser-tools](https://github.com/badlogic/pi-skills/tree/main/browser-tools).
+
+**Requires:** Node.js 24 or later, and Firefox (native or Flatpak). To copy a Firefox profile, it also needs `rsync`.
 
 ```bash
 ln -s "$(pwd)/skills/firefox" ~/.pi/agent/skills/
-cd skills/firefox && npm install
+cd skills/firefox && npm ci
+./firefox --help
 ```
+
+By default, `./firefox start` uses a private copy of your default Firefox profile, including its logins. To start without your data, use `./firefox start --no-profile`. See [SKILL.md](skills/firefox/SKILL.md) for workflows and limits.
 
 ### ocr
 
