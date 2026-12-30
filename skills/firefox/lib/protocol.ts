@@ -252,7 +252,7 @@ export interface BrowsingMethods {
 		result: { tab: string; url: string };
 	};
 	listConsole: {
-		params: TabTarget & { level?: ConsoleLevel; limit: number };
+		params: TabTarget & { level?: ConsoleLevel[]; limit: number };
 		result: EventList<ConsoleEntry> & { tab: string };
 	};
 	clearConsole: { params: TabTarget; result: { tab: string } };

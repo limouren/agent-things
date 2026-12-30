@@ -89,6 +89,9 @@ export function addSessionCommands(program: Command) {
 	program.commandsGroup("Session:");
 	program
 		.command("start")
+		.addHelpText("after", "\nHeadless sessions stop after 30 idle minutes by default and delete their private profile. "
+			+ "Commands and tracked downloads pause the timer. Checking status does not reset it. "
+			+ "Set FIREFOX_INTERACTIVE_IDLE_MS before starting Firefox to change the delay in milliseconds or use 0 to disable it.")
 		.description("start the shared Firefox session with a private copy of the default profile")
 		.option("--profile <name>", "copy the profile with this name instead")
 		.addOption(cleanOption)

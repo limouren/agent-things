@@ -158,7 +158,7 @@ export class Diagnostics {
 	}
 
 	listConsole(page: Page, { level, limit }: BrowsingMethods["listConsole"]["params"]) {
-		return this.#eventsOf(page).console.list((entry) => level === undefined || entry.level === level, limit);
+		return this.#eventsOf(page).console.list((entry) => level === undefined || level.includes(entry.level), limit);
 	}
 
 	clearConsole(page: Page) {

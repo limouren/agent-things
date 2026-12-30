@@ -31,6 +31,8 @@ test("console and network events are recorded per tab without secrets", async (t
 	);
 	assert.deepEqual(texts((await json("console", "--level", "error")).entries), texts(messages).slice(0, 2));
 	assert.deepEqual(texts((await json("console", "--level", "warn")).entries), texts(messages).slice(-1));
+	const problems = await json("console", "--level", "warn", "--level", "error");
+	assert.deepEqual(problems.entries, messages.filter(({ level }) => level === "warn" || level === "error"));
 
 	const list = async (...args: string[]) => (await json("network", ...args)).entries as NetworkRequest[];
 	assert.equal((await list("--url", "data:text/javascript,(redacted)")).length, 1);

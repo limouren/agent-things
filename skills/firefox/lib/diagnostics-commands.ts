@@ -87,7 +87,7 @@ export function addDiagnosticsCommands(program: Command) {
 	consoleCommand
 		.command("list", { isDefault: true })
 		.description("list console messages and page errors, oldest first")
-		.addOption(new Option("--level <level>", "list only this exact level")
+		.addOption(new Option("--level <level...>", "match any listed level exactly; repeat --level to include more")
 			.choices(["debug", "info", "warn", "error"]))
 		.addOption(limitOption())
 		.addOption(tabOption())
