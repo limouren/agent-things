@@ -1,5 +1,6 @@
 import { type Command, InvalidArgumentError, Option } from "commander";
 import { browse, parseCount, tabOption } from "./browsing-commands.ts";
+import { outputResult, withSaveOptions, type SaveOptions } from "./save-output.ts";
 import { printResult } from "./output.ts";
 import type {
 	BrowsingMethods,
@@ -54,13 +55,18 @@ function describeRequest({ id, time, method, url, state, status, failure, durati
 }
 
 function describeRequestDetails(request: NetworkRequestDetails & { tab: string }) {
-	const { headers = {}, timings = {}, ...fields } = request;
+	const { requestHeaders = {}, headers = {}, timings = {}, ...fields } = request;
 	const lines = (values: object, indent = "") => Object.entries(values).map(([name, value]) => `${indent}${name}: ${value}`);
 	const section = (name: string, values: object) => {
 		const content = lines(values, "  ");
 		return content.length > 0 ? [`${name}:`, ...content] : [];
 	};
-	return [...lines(fields), ...section("headers", headers), ...section("timings", timings)].join("\n");
+	return [
+		...lines(fields),
+		...section("requestHeaders", requestHeaders),
+		...section("responseHeaders", headers),
+		...section("timings", timings),
+	].join("\n");
 }
 
 export function describeList<T>(describe: (entry: T) => string, emptyMessage: string) {
@@ -118,15 +124,15 @@ export function addDiagnosticsCommands(program: Command) {
 			describeList(describeRequest, "(no requests)"),
 			program.opts(),
 		));
-	network
-		.command("get")
-		.description("show the headers and timings of one request")
-		.argument("<id>", "request ID from the list", parseRequestId)
-		.action(async (id: string) => printResult(
-			await browse("getRequest", { id }),
-			describeRequestDetails,
-			program.opts(),
-		));
+	withSaveOptions(network.command("get"))
+		.description("show headers, timings and available bodies; save to include full text and Base64 binary data")
+		.argument("[id]", "request ID from the list", parseRequestId)
+		.option("--url <url>", "exact URL instead of a request ID")
+		.action(async (id: string | undefined, { url, saveTo }: SaveOptions & { url?: string }, command: Command) => {
+			if (Boolean(id) === Boolean(url)) command.error("error: supply a request ID or --url, not both");
+			const result = await browse("getRequest", { id, url, full: Boolean(saveTo) });
+			await outputResult(command, result, describeRequestDetails, "network");
+		});
 	network
 		.command("clear")
 		.description("delete the recorded requests of a tab")

@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { browse, parseTimeoutMs } from "./browsing-commands.ts";
+import { browse, parseLongTimeoutMs } from "./browsing-commands.ts";
 import { describeList, limitOption, timeOfDay } from "./diagnostics-commands.ts";
 import { printResult } from "./output.ts";
 import type { DownloadInfo } from "./protocol.ts";
@@ -26,7 +26,7 @@ export function addDownloadCommands(program: Command) {
 	downloads
 		.command("wait")
 		.description("wait until all downloads ended, and list those that no earlier wait listed; fails if one of these failed")
-		.option("--timeout <ms>", "how long to wait in milliseconds", parseTimeoutMs, 60_000)
+		.option("--timeout <ms>", "how long to wait in milliseconds", parseLongTimeoutMs, 60_000)
 		.action(async ({ timeout: timeoutMs }: { timeout: number }) => {
 			// The service reports its own timeout.
 			const ended = await browse("waitForDownloads", { timeoutMs }, { timeoutMs: timeoutMs + 10_000 });

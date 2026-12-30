@@ -16,7 +16,7 @@ const MAX_TEXT_LENGTH = 2_000;
 export const REDACTED = "(redacted)";
 
 export function isSecretProperty(name: string) {
-	return SECRET_PROPERTY.test(name);
+	return SECRET_PROPERTY.test(name) || /^(?:auth|cookie|set-cookie|jwt|otp|csrf|bearer)$/i.test(name);
 }
 
 /** Removes user names, passwords, secret parameters and the content of data: URLs from all URLs in a text. */

@@ -3,6 +3,7 @@ import { Argument, type Command, InvalidArgumentError, Option } from "commander"
 import { ensureFirefox, FirefoxError, FirefoxUnavailableError, request } from "./ipc.ts";
 import { describeDialog, printResult } from "./output.ts";
 import { parsePageUrl } from "./page-url.ts";
+import { outputResult, withSaveOptions } from "./save-output.ts";
 import type {
 	BrowsingMethods,
 	CookieInfo,
@@ -56,9 +57,19 @@ export function parseCount(value: string) {
 	return count;
 }
 
-export function parseTimeoutMs(value: string) {
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+function parseScriptTimeoutMs(value: string) {
+	const ms = Number(value);
+	if (!value.trim() || !Number.isFinite(ms)) throw new InvalidArgumentError("Use a number of milliseconds.");
+	if (ms > MAX_TIMER_MS) throw new InvalidArgumentError(`Node timers support at most ${MAX_TIMER_MS} ms.`);
+	// MCP uses a Node timer (minimum 1 ms). Passing zero to Puppeteer would disable the timeout.
+	return Math.max(1, ms);
+}
+
+/** Only pick and downloads wait have the CLI's one-day limit. */
+export function parseLongTimeoutMs(value: string) {
 	const ms = parseCount(value);
-	// Longer delays overflow Node's timers, which would then fire at once.
 	if (ms > 86_400_000) throw new InvalidArgumentError("Use at most 86400000 ms.");
 	return ms;
 }
@@ -210,6 +221,21 @@ export function addBrowsingCommands(program: Command) {
 				program.opts(),
 			);
 		});
+	withSaveOptions(program.command("eval"))
+		.description("run a JavaScript function in the tab, await its result and return JSON")
+		.argument("<function>", "for example '() => document.title' or '(el) => el.innerText'")
+		.option("--ref <id>", "pass a snapshot element as an argument; repeat for elements in the same frame",
+			(value, refs: string[]) => [...refs, parseRef(value)], [])
+		.option("--sandbox <name>", "use a named isolated realm instead of the page realm")
+		.option("--timeout <ms>", "milliseconds to wait for the result", parseScriptTimeoutMs, 5_000)
+		.addOption(tabOption())
+		.action(async (fn: string, { tab, ref, timeout, sandbox }: TabTarget & {
+			ref: string[]; timeout: number; sandbox?: string;
+		}, command: Command) => {
+			const result = await browse("evaluate", { fn, refs: ref, timeoutMs: timeout, sandbox, tab },
+				{ timeoutMs: Math.min(MAX_TIMER_MS, timeout + 120_000) });
+			await outputResult(command, result, (value) => JSON.stringify(value, null, 2), "eval");
+		});
 	program
 		.command("snapshot")
 		.description("list the visible elements of a page with references for other commands")
@@ -225,7 +251,7 @@ export function addBrowsingCommands(program: Command) {
 		.command("pick")
 		.description("ask the user to click elements in the visible Firefox, and print their references")
 		.argument("<message>", "what the user must pick")
-		.option("--timeout <ms>", "how long to wait for the user in milliseconds", parseTimeoutMs, 300_000)
+		.option("--timeout <ms>", "how long to wait for the user in milliseconds", parseLongTimeoutMs, 300_000)
 		.addOption(tabOption())
 		.action(async (message: string, { tab, timeout: timeoutMs }: TabTarget & { timeout: number }) => {
 			// The service reports its own timeout. The margin covers commands that run before this one.

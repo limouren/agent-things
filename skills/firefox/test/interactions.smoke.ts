@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { PageSnapshot } from "../lib/protocol.ts";
-import { runCli, serviceRequest, startBrowsing } from "./support.ts";
+import { runCli, startBrowsing } from "./support.ts";
 
 async function openInteractions(t: TestContext) {
 	const { cacheDir, json, baseUrl } = await startBrowsing(t);
@@ -167,11 +167,4 @@ test("wait follows later changes and fails after its timeout", async (t) => {
 		await json("wait", "--selector", selector);
 		await assertFails(/to disappear/, "wait", "--selector", selector, "--gone", "--timeout", "0");
 	}
-});
-
-test("no command or request evaluates JavaScript", async (t) => {
-	const { cacheDir, assertFails } = await openInteractions(t);
-	await assertFails(/unknown command 'eval'/, "eval", "document.title");
-	const { error } = await serviceRequest(cacheDir, "interactive", "evaluate", { code: "document.title" });
-	assert.equal(error?.message, "Unknown interactive method: evaluate");
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { ConsoleEntry, NetworkRequest } from "../lib/protocol.ts";
 import { runCli, startBrowsing } from "./support.ts";
@@ -50,6 +51,7 @@ test("console and network events are recorded per tab without secrets", async (t
 	const details = await json("network", "get", redirected.id);
 	assert.equal(details.tab, "t2");
 	assert.equal(details.redirectedFrom, redirect.id);
+	assert.match((await json("network", "get", redirect.id)).responseBody, /redirect/);
 	assert.match(details.headers["content-type"], /^text\/html/);
 	assert.ok(details.durationMs >= 0 && details.timings.waitMs >= 0, JSON.stringify(details));
 
@@ -89,4 +91,38 @@ test("console lists are limited, and clear removes the messages", async (t) => {
 	assert.deepEqual(await json("console"), { tab: "t1", entries: [], omitted: 0, discarded: 0 });
 	await json("network", "clear");
 	assert.deepEqual((await json("network")).entries, []);
+});
+
+test("network get fetches bodies only for the selected request and saves untruncated JSON", async (t) => {
+	const { cacheDir, json, baseUrl } = await startBrowsing(t);
+	await json("open", `${baseUrl}/page.html`);
+	await json("network", "clear");
+	const post = `async () => (await fetch('/payload', {
+		method: 'POST', headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer hidden'},
+		body: JSON.stringify({name: 'Alice', password: 'hidden'})
+	})).status`;
+	await json("eval", post);
+	const url = `${baseUrl}/payload`;
+	const [entry] = (await json("network", "--url", url)).entries;
+	assert.ok(!("responseBody" in entry) && !("requestHeaders" in entry) && !("bidiId" in entry));
+	const details = await json("network", "get", "--url", url);
+	assert.equal(details.id, entry.id);
+	assert.equal(details.requestHeaders["content-type"], "application/json");
+	assert.deepEqual(JSON.parse(details.requestBody), { name: "Alice", password: "(redacted)" });
+	assert.doesNotMatch(JSON.stringify(details), /hidden/);
+	assert.ok(details.responseBody.endsWith("…"));
+	const saved = await json("network", "get", entry.id, "--save-to", cacheDir, "--preview", "10");
+	const file = await readFile(saved.path, "utf8");
+	assert.doesNotMatch(file, /hidden/);
+	assert.equal(saved.preview, file.slice(0, 10));
+	assert.equal(JSON.parse(JSON.parse(file).responseBody).text.length, 60_000);
+	await json("eval", post);
+	assert.match((await runCli(cacheDir, "network", "get", "--url", url)).stderr, /Multiple matches/);
+	await json("eval", "async () => (await fetch('/binary')).status");
+	const [binary] = (await json("network", "--url", "/binary")).entries;
+	assert.match((await json("network", "get", binary.id)).responseBody, /binary data/);
+	const output = await json("network", "get", binary.id, "--save-to");
+	const bytes = JSON.parse(await readFile(output.path, "utf8"));
+	assert.equal(bytes.responseBodyEncoding, "base64");
+	assert.equal(bytes.responseBody, "AP8B");
 });

@@ -95,6 +95,15 @@ export async function isolatedSession(t: TestContext) {
 export async function serveFixtures(t: TestContext) {
 	const server = createServer(async (request, response) => {
 		const { pathname } = new URL(request.url!, "http://localhost");
+		if (pathname === "/payload") {
+			response.writeHead(200, { "content-type": "application/json" });
+			response.end(JSON.stringify({ token: "hidden", text: "x".repeat(60_000) }));
+			return;
+		}
+		if (pathname === "/binary") {
+			response.writeHead(200, { "content-type": "application/octet-stream" }).end(Buffer.from([0, 255, 1]));
+			return;
+		}
 		if (pathname === "/disconnect") {
 			request.socket.destroy();
 			return;

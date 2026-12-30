@@ -1,4 +1,5 @@
 import type { Browser, ElementHandle, Frame, Page } from "puppeteer-core";
+import { isSecretProperty, REDACTED } from "./redaction.ts";
 
 /** Identifies one DOM node. Firefox never gives the ID of a node to a different node. */
 export interface RemoteNode {
@@ -27,6 +28,20 @@ export interface LogValue {
 	value?: unknown;
 }
 
+export function plainValue({ type, value }: LogValue, remainingDepth: number): unknown {
+	if (type === "null") return null;
+	if (Array.isArray(value)) {
+		if (remainingDepth === 0) return "…";
+		// Other types are lists, for example a NodeList.
+		if (type !== "object" && type !== "map") return value.map((item) => plainValue(item, remainingDepth - 1));
+		return Object.fromEntries(value.map(([key, item]) => {
+			const name = typeof key === "string" ? key : JSON.stringify(plainValue(key, remainingDepth - 1));
+			return [name, isSecretProperty(name) ? REDACTED : plainValue(item, remainingDepth - 1)];
+		}));
+	}
+	return value === undefined || typeof value === "object" ? `[${type}]` : value;
+}
+
 export interface LogEntry {
 	type: "console" | "javascript";
 	/** Only for console messages. */
@@ -48,7 +63,7 @@ export interface UserPrompt {
 }
 
 interface BidiConnection {
-	send(method: string, params: object): Promise<unknown>;
+	send(method: string, params: object, timeoutMs?: number): Promise<unknown>;
 	on<T>(event: string, handler: (params: T) => void): void;
 	emit(event: string, params: object): void;
 }

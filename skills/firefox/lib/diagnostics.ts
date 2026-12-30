@@ -1,7 +1,8 @@
 import type { Browser, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import { EventBuffer } from "./event-buffer.ts";
 import { FirefoxError } from "./ipc.ts";
-import { type LogEntry, type LogValue, onLogEntry } from "./isolated-page.ts";
+import { type LogEntry, onLogEntry, plainValue } from "./isolated-page.ts";
+import { readBody } from "./network-body.ts";
 import { watchFrames, watchPages } from "./page-events.ts";
 import type {
 	BrowsingMethods,
@@ -11,42 +12,34 @@ import type {
 	NetworkRequestDetails,
 	NetworkTimings,
 } from "./protocol.ts";
-import { cleanText, cleanUrl, isSecretProperty, REDACTED } from "./redaction.ts";
+import { cleanText, cleanUrl, REDACTED } from "./redaction.ts";
 
 const MAX_CONSOLE_ENTRIES = 500;
 const MAX_REQUESTS = 1_000;
 const MAX_FUNCTION_NAME_LENGTH = 100;
 const MAX_STACK_FRAMES = 5;
-const MAX_VALUE_DEPTH = 4;
 
 /** Other headers can contain credentials or personal data. */
 const RECORDED_HEADERS = [
+	"accept",
 	"access-control-allow-origin",
 	"allow",
 	"cache-control",
+	"content-encoding",
 	"content-length",
 	"content-type",
 	"location",
 	"retry-after",
 ];
 
-interface TabEvents {
-	console: EventBuffer<ConsoleEntry>;
-	network: EventBuffer<NetworkRequestDetails>;
+interface RecordedRequest extends NetworkRequestDetails {
+	bidiId: string;
+	hasPostData: boolean;
 }
 
-function plainValue({ type, value }: LogValue, depth = 0): unknown {
-	if (type === "null") return null;
-	if (Array.isArray(value)) {
-		if (depth === MAX_VALUE_DEPTH) return "…";
-		// Other types are lists, for example a NodeList.
-		if (type !== "object" && type !== "map") return value.map((item) => plainValue(item, depth + 1));
-		return Object.fromEntries(value.map(([key, item]) => {
-			const name = typeof key === "string" ? key : JSON.stringify(plainValue(key, depth + 1));
-			return [name, isSecretProperty(name) ? REDACTED : plainValue(item, depth + 1)];
-		}));
-	}
-	return value === undefined || typeof value === "object" ? `[${type}]` : value;
+interface TabEvents {
+	console: EventBuffer<ConsoleEntry>;
+	network: EventBuffer<RecordedRequest>;
 }
 
 /** Firefox shows an object only as, for example, "Object(2)". Its arguments contain the properties. */
@@ -56,7 +49,7 @@ function consoleText({ text, args = [] }: LogEntry) {
 	const placeholder = /\b(?:Object|Array|Map|Set)\(\d+\)/g;
 	// With a different count, the page wrote such a text itself, so the order is not reliable.
 	if (text?.match(placeholder)?.length !== objects.length) return text;
-	return text.replace(placeholder, () => JSON.stringify(plainValue(objects.shift()!)));
+	return text.replace(placeholder, () => JSON.stringify(plainValue(objects.shift()!, 4)));
 }
 
 function consoleEntry(entry: LogEntry): ConsoleEntry {
@@ -74,8 +67,7 @@ function consoleEntry(entry: LogEntry): ConsoleEntry {
 	};
 }
 
-function recordedHeaders(response: HTTPResponse) {
-	const headers = response.headers();
+function recordedHeaders(headers: Record<string, string>) {
 	return Object.fromEntries(
 		RECORDED_HEADERS.filter((name) => name in headers).map((name) => [name, cleanUrl(headers[name])]),
 	);
@@ -117,9 +109,12 @@ export class Diagnostics {
 	}
 
 	#watchNetwork(page: Page, buffer: TabEvents["network"]) {
-		const records = new WeakMap<HTTPRequest, NetworkRequestDetails>();
+		const records = new WeakMap<HTTPRequest, RecordedRequest>();
 		page.on("request", (request) => {
-			const record: NetworkRequestDetails = {
+			const record: RecordedRequest = {
+				bidiId: (request as HTTPRequest & { id: string }).id,
+				hasPostData: request.hasPostData(),
+				requestHeaders: recordedHeaders(request.headers()),
 				id: `r${this.#requestCount += 1}`,
 				time: new Date().toISOString(),
 				method: request.method(),
@@ -147,7 +142,7 @@ export class Diagnostics {
 				...(response && {
 					status: response.status(),
 					fromCache: response.fromCache(),
-					headers: recordedHeaders(response),
+					headers: recordedHeaders(response.headers()),
 					timings: networkTimings(response),
 				}),
 			} satisfies Partial<NetworkRequestDetails>);
@@ -181,20 +176,50 @@ export class Diagnostics {
 			&& (method === undefined || request.method.toUpperCase() === method.toUpperCase())
 			&& (url === undefined || request.url.includes(url)), limit);
 		return {
-			entries: entries.map(({ redirectedFrom, fromCache, headers, timings, ...summary }) => summary),
+			entries: entries.map(({ id, time, method, url, state, status, failure, durationMs }) =>
+				({ id, time, method, url, state, status, failure, durationMs })),
 			...counts,
 		};
 	}
 
-	/** Searches all tabs, because request IDs are unique. */
-	findRequest(id: string) {
+	async getRequest({ id, url, full = false }: BrowsingMethods["getRequest"]["params"]) {
+		const lookup = url && cleanUrl(url);
+		const matches = [];
 		for (const [page, { network }] of this.#tabs) {
-			const request = network.find((candidate) => candidate.id === id);
-			if (request) return { page, request };
+			const { entries } = network.list((record) => id ? record.id === id : record.url === lookup, MAX_REQUESTS);
+			for (const record of entries) matches.push({ page, record });
 		}
-		throw new FirefoxError(
-			`No recorded request has the ID ${id}. Run \`firefox network\` to list the requests of a tab.`,
-		);
+		if (!matches.length) {
+			const target = id ? `the ID ${id}` : "that URL";
+			throw new FirefoxError(`No recorded request has ${target}. Run \`firefox network\` to list the requests of a tab.`);
+		}
+		if (matches.length > 1) {
+			throw new FirefoxError(`Multiple matches. Use a request ID: ${matches.map(({ record }) => record.id).join(", ")}`);
+		}
+		const [{ page, record }] = matches;
+		const { bidiId, hasPostData, ...request } = record;
+		// Firefox reuses the same BiDi request ID across redirects. Only the last hop owns the available body.
+		if (request.headers?.location && request.status && request.status >= 300 && request.status < 400) {
+			request.responseBody = "<redirect; inspect the next request>";
+		} else if (!request.url.startsWith("data:")) {
+			const [sent, received] = await Promise.all([
+				hasPostData && readBody(page, bidiId, "request", request.requestHeaders?.["content-type"], {
+					full, sensitive: request.url.includes(REDACTED),
+				}),
+				request.state === "finished" && readBody(page, bidiId, "response", request.headers?.["content-type"], {
+					full, sensitive: false,
+				}),
+			]);
+			if (sent) {
+				request.requestBody = sent.body;
+				request.requestBodyEncoding = sent.encoding;
+			}
+			if (received) {
+				request.responseBody = received.body;
+				request.responseBodyEncoding = received.encoding;
+			}
+		}
+		return { page, request };
 	}
 
 	clearNetwork(page: Page) {

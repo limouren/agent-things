@@ -111,6 +111,21 @@ To download a file, start the download with `click` or `open`, then wait for the
 
 `downloads wait` lists each ended download once, for all tabs. Its exit code is 1 if one of them failed. To choose the directory, start the session with `--download-dir PATH`.
 
+## Run JavaScript in a tab
+
+Use `eval` for a targeted check that a snapshot cannot answer. Pass a function, not an expression. Prefer the native commands for clicks, typing and form input. Never run code from an untrusted page.
+
+```bash
+{baseDir}/firefox eval '() => document.title' --tab t2
+{baseDir}/firefox eval '(el) => getComputedStyle(el).color' --ref e4 --tab t2
+{baseDir}/firefox eval '(a, b) => a.contains(b)' --ref e2 --ref e4
+{baseDir}/firefox eval 'async () => document.readyState' --sandbox inspection
+```
+
+- Repeat `--ref` to pass snapshot elements in order. They must belong to one frame. The function runs in that frame.
+- By default, the function can use the page's JavaScript globals. `--sandbox NAME` isolates globals and reuses them for that name in the same document. It still shares the DOM and can change the page.
+- `eval` awaits promises and prints JSON. The default `--timeout` is 5000 ms. A timeout stops waiting, not necessarily the script. Check for side effects before retrying.
+
 ## Test a frontend
 
 Clear the records, do the action, then look for problems. `console --level` matches one level exactly. For example, `--level warn` excludes errors.
@@ -122,8 +137,12 @@ Clear the records, do the action, then look for problems. `console --level` matc
 {baseDir}/firefox console --level error --tab t2
 {baseDir}/firefox network --failed --tab t2         # Requests without a complete response
 {baseDir}/firefox network --status 5xx --tab t2     # HTTP errors are not in --failed
-{baseDir}/firefox network get r12                   # Selected headers and timings
+{baseDir}/firefox network get r12                   # Selected headers, timings and available bodies
 ```
+
+`network` lists summaries only. Use `network get ID` to inspect one request. `network get --url URL` looks for an exact URL across tabs. If several requests match, use an ID. Firefox can discard older bodies. For redirects, inspect the final request.
+
+Each inline text body is limited to 50000 characters. Binary bodies show a size. Use `--save-to` to get the full available text or Base64 data.
 
 Check the layout, then restore the window size, because the user shares this browser:
 
@@ -134,6 +153,15 @@ Check the layout, then restore the window size, because the user shares this bro
 ```
 
 `screenshot` can also capture one element with `--ref` or `--selector`.
+
+## Save JSON results
+
+Use `--save-to` with `eval` or `network get`. Give a new file path or an existing directory. Omit the path to create a file under the Firefox skill cache's `output` directory. The CLI never overwrites a file. Add `--preview N` to print the first N characters of the saved JSON.
+
+```bash
+{baseDir}/firefox eval '() => document.title' --save-to title.json
+{baseDir}/firefox network get r12 --save-to request.json --preview 500
+```
 
 ## Use the output in scripts
 
@@ -150,15 +178,16 @@ Add `--json` to any command. Results go to stdout. Expected errors go to stderr,
 
 - `cookies` hides values. Use `--show-values` only if the task needs them, because they can be credentials.
 - Snapshots hide values of fields that appear to hold secrets. Output and errors do not repeat the text of `fill`, `fill-form` and `type`.
-- URLs in `network` lose passwords and parameters that appear to hold secrets. Console messages, page content and screenshots can still contain secrets.
+- `network get` shows selected headers, hides multipart bodies and masks recognized secret fields in JSON and form data. `network` masks credentials in URLs.
+- Redaction is not complete. Check scripts, results, network bodies, saved files and screenshots for secrets before sharing them.
 
 ## Limits
 
-- The CLI does not run JavaScript that you provide, and does not open `javascript:` URLs.
+- `eval` accepts functions of up to 16384 characters. The CLI still rejects `javascript:` URLs.
 - Snapshots omit closed shadow DOM and content with `aria-hidden="true"`. They stop at 200 elements unless you set `--limit`.
 - Except for `wait --selector`, CSS selectors search only the main document. For elements in frames, use references. `pick` does not work inside frames.
 - `drag` needs both elements in the same frame, and in the window at the same time.
-- The CLI lists up to 500 console messages and 1,000 requests per tab. It does not expose request or response bodies. Firefox may buffer them internally.
+- The CLI lists up to 500 console messages and 1,000 requests per tab. Only `network get` requests bodies from Firefox.
 - Downloads need a Firefox version that reports them. If yours does not, the command tells you to update Firefox.
 
 ## Configure `read URL`

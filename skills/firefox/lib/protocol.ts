@@ -186,6 +186,11 @@ export interface NetworkRequestDetails extends NetworkRequest {
 	/** The ID of the request that redirected to this one. */
 	redirectedFrom?: string;
 	fromCache?: boolean;
+	requestHeaders?: Record<string, string>;
+	requestBody?: string;
+	requestBodyEncoding?: "base64";
+	responseBody?: string;
+	responseBodyEncoding?: "base64";
 	/** Response headers that do not contain credentials. */
 	headers?: Record<string, string>;
 	timings?: NetworkTimings;
@@ -221,6 +226,10 @@ export interface BrowsingMethods {
 		result: { path: string };
 	};
 	snapshot: { params: TabTarget & { selector?: string; limit: number }; result: PageSnapshot };
+	evaluate: {
+		params: TabTarget & { fn: string; refs: string[]; sandbox?: string; timeoutMs: number };
+		result: unknown;
+	};
 	/** The result is null if the user cancels. */
 	pick: { params: TabTarget & { message: string; timeoutMs: number }; result: PickedElement[] | null };
 	click: { params: ActionParams & { double?: boolean }; result: ActionResult };
@@ -252,7 +261,10 @@ export interface BrowsingMethods {
 		params: TabTarget & { failed?: boolean; status?: string; method?: string; url?: string; limit: number };
 		result: EventList<NetworkRequest> & { tab: string };
 	};
-	getRequest: { params: { id: string }; result: NetworkRequestDetails & { tab: string } };
+	getRequest: {
+		params: { id?: string; url?: string; full?: boolean };
+		result: NetworkRequestDetails & { tab: string };
+	};
 	clearNetwork: { params: TabTarget; result: { tab: string } };
 	listDialogs: { params: Record<string, never>; result: (DialogInfo & { tab: string })[] };
 	/** The result has a dialog if the page opened another one. */

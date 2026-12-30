@@ -7,6 +7,7 @@ import { extractContent } from "./content.ts";
 import type { Diagnostics } from "./diagnostics.ts";
 import type { Dialogs } from "./dialogs.ts";
 import type { Downloads } from "./downloads.ts";
+import { evaluateFunction } from "./evaluate.ts";
 import {
 	actionTarget,
 	checkUploadFile,
@@ -43,6 +44,7 @@ const METHODS: Record<keyof BrowsingMethods, true> = {
 	read: true,
 	screenshot: true,
 	snapshot: true,
+	evaluate: true,
 	pick: true,
 	click: true,
 	hover: true,
@@ -263,6 +265,11 @@ export class BrowsingSession implements BrowsingHandlers {
 		return { tab: this.#tabId(page), ...await takeSnapshot(page, this.#targets, { scope, limit }) };
 	}
 
+	async evaluate(params: BrowsingMethods["evaluate"]["params"]) {
+		const page = await this.#targetPage(params.tab);
+		return this.#dialogs.runWithoutDialog(page, () => evaluateFunction(page, this.#targets, params));
+	}
+
 	async pick({ tab, message, timeoutMs }: BrowsingMethods["pick"]["params"], signal: AbortSignal) {
 		const page = await this.#targetPage(tab);
 		this.#dialogs.requireNone(page);
@@ -386,8 +393,8 @@ export class BrowsingSession implements BrowsingHandlers {
 		return { tab: this.#tabId(page), ...this.#diagnostics.listNetwork(page, filter) };
 	}
 
-	async getRequest({ id }: BrowsingMethods["getRequest"]["params"]) {
-		const { page, request } = this.#diagnostics.findRequest(id);
+	async getRequest(params: BrowsingMethods["getRequest"]["params"]) {
+		const { page, request } = await this.#diagnostics.getRequest(params);
 		return { tab: this.#tabId(page), ...request };
 	}
 
