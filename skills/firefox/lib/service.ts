@@ -53,9 +53,17 @@ function parseKind(value: string | undefined): ServiceKind {
 	process.exit(1);
 }
 
+function idleTimeoutMs(kind: ServiceKind) {
+	if (kind === "content") return positiveInteger(process.env.FIREFOX_CONTENT_IDLE_MS, 60_000);
+	const value = process.env.FIREFOX_INTERACTIVE_IDLE_MS;
+	if (value === "0") return 0;
+	// Node treats a delay above the signed 32-bit limit as one millisecond.
+	return Math.min(positiveInteger(value, 30 * 60_000), 2 ** 31 - 1);
+}
+
 const kind = parseKind(process.argv[2]);
 const { profile, downloadDir }: SessionOptions = JSON.parse(process.argv[3]);
-const idleMs = positiveInteger(process.env.FIREFOX_CONTENT_IDLE_MS, 60_000);
+const idleMs = idleTimeoutMs(kind);
 const contentConcurrency = positiveInteger(process.env.FIREFOX_CONTENT_CONCURRENCY, 4);
 const contentTimeoutMs = positiveInteger(process.env.FIREFOX_CONTENT_TIMEOUT_MS, 60_000);
 const maskWebDriver = process.env.FIREFOX_MASK_WEBDRIVER === "1";
@@ -71,7 +79,8 @@ let headless: boolean;
 let server: Server | undefined;
 let stopping: Promise<void> | undefined;
 let idleTimer: NodeJS.Timeout | undefined;
-let activeContentRequests = 0;
+let activeRequests = 0;
+let downloads: Downloads | undefined;
 let interactiveQueue: Promise<unknown> = Promise.resolve();
 /** These methods must work while another command waits, for example for the user or for a page that shows a dialog. */
 const CONCURRENT_METHODS = new Set<keyof BrowsingMethods>([
@@ -116,15 +125,13 @@ function shutdown(exitCode = 0) {
 	return stopping;
 }
 
-function scheduleContentShutdown() {
+function scheduleIdleShutdown() {
 	clearTimeout(idleTimer);
-	if (kind !== "content" || activeContentRequests > 0) return;
+	if (!headless || !idleMs || stopping || activeRequests > 0 || downloads?.hasInProgress()) return;
 	idleTimer = setTimeout(() => shutdown(), idleMs);
 }
 
 async function handleContentRequest(params: { url: string }) {
-	activeContentRequests += 1;
-	clearTimeout(idleTimer);
 	await contentSlots.acquire();
 	let context;
 	try {
@@ -138,8 +145,6 @@ async function handleContentRequest(params: { url: string }) {
 	} finally {
 		try { await context?.close(); } catch {}
 		contentSlots.release();
-		activeContentRequests -= 1;
-		scheduleContentShutdown();
 	}
 }
 
@@ -151,7 +156,7 @@ function ping(): PingResult {
 		firefoxPid: firefoxProc.pid!,
 		headless,
 		downloadDir,
-		activeRequests: kind === "content" ? activeContentRequests : undefined,
+		activeRequests: kind === "content" ? activeRequests : undefined,
 	};
 }
 
@@ -167,6 +172,18 @@ async function dispatch(method: string, params: any, clientSignal: AbortSignal):
 	}
 	if (method === "ping") return ping();
 
+	// Count queued commands too. A concurrent command can finish while another is still waiting.
+	activeRequests += 1;
+	clearTimeout(idleTimer);
+	try {
+		return await runCommand(method, params, clientSignal);
+	} finally {
+		activeRequests -= 1;
+		scheduleIdleShutdown();
+	}
+}
+
+async function runCommand(method: string, params: any, clientSignal: AbortSignal): Promise<unknown> {
 	if (kind === "content") {
 		if (method !== "extract") throw new Error(`Unknown content method: ${method}`);
 		return handleContentRequest(params);
@@ -232,6 +249,7 @@ async function start() {
 			dialogs: await Dialogs.attach(browser),
 			downloads: await Downloads.attach(browser, downloadDir),
 		};
+		downloads = watchers.downloads;
 		browsing = new BrowsingSession(browser, watchers, {
 			maskWebDriver,
 			uploadDir: firefox.sandboxed ? join(profileDir, "uploads") : undefined,
@@ -247,7 +265,8 @@ async function start() {
 	server = listener;
 	server.on("error", fail);
 	if (process.platform !== "win32") await chmod(socketPath, 0o600);
-	scheduleContentShutdown();
+	downloads?.onChange(scheduleIdleShutdown);
+	scheduleIdleShutdown();
 }
 
 function fail(error: unknown) {

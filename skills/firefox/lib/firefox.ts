@@ -84,13 +84,15 @@ function flatpakFirefoxIsInstalled() {
 }
 
 /** Returned `args` come before Firefox's own arguments. A sandboxed Firefox can read only these directories. */
-export function findFirefoxLauncher(profileDir: string, downloadDir?: string) {
+export function findFirefoxLauncher(headless: boolean, profileDir: string, downloadDir?: string) {
 	const command = findNativeFirefox();
 	if (command) return { command, args: [], sandboxed: false };
 	if (process.platform === "linux" && flatpakFirefoxIsInstalled()) {
 		// The sandbox cannot see the private profile unless we grant access to it.
 		const access = [profileDir, ...(downloadDir === undefined ? [] : [downloadDir])].map((dir) => `--filesystem=${dir}`);
-		return { command: "flatpak", args: ["run", ...access, FLATPAK_APP_ID], sandboxed: true };
+		// A killed service cannot run its shutdown handler. Do not leave a headless sandbox behind.
+		const args = ["run", ...(headless ? ["--die-with-parent"] : []), ...access, FLATPAK_APP_ID];
+		return { command: "flatpak", args, sandboxed: true };
 	}
 	throw new FirefoxError(`Could not find Firefox (native or Flatpak ${FLATPAK_APP_ID})`);
 }

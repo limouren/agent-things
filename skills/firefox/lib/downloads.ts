@@ -143,6 +143,14 @@ export class Downloads {
 		return this.#records.list((record) => record.context === context, 1).entries[0]?.info.id;
 	}
 
+	onChange(listener: () => void) {
+		this.#changes.on("change", listener);
+	}
+
+	hasInProgress() {
+		return this.#records.find((record) => !hasEnded(record)) !== undefined;
+	}
+
 	list(limit: number): EventList<DownloadInfo> {
 		this.#requireSupport();
 		const { entries, ...counts } = this.#records.list(() => true, limit);

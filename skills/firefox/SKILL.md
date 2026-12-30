@@ -53,6 +53,8 @@ To end the session, run `{baseDir}/firefox stop`.
 - The session never changes the original profile. `stop` closes all tabs and deletes the private copy, including new logins. Downloaded files stay.
 - `start` fails if the running session has a different profile or download directory.
 - On Linux without a display, the session is headless. `pick` then fails.
+- Headless `start` sessions stop after 30 idle minutes. The timer pauses during commands and tracked downloads. `status` does not reset it. Automatic shutdown deletes the private profile just like `stop`. Visible sessions never time out.
+- To change the timeout, set `FIREFOX_INTERACTIVE_IDLE_MS` before starting a new session. Use milliseconds, or `0` to disable it. `read URL` has a separate timeout below.
 - A running session keeps the code that started it. If a command reports an older version or an unknown method after an update, ask the user, then run `stop` and `start`.
 
 ## Work in a page
