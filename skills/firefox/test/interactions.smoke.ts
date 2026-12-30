@@ -133,13 +133,14 @@ test("wait follows later changes and fails after its timeout", async (t) => {
 	const { json, baseUrl, ref, assertFails } = await openInteractions(t);
 	const saved = `${baseUrl}/interactions.html?saved=1`;
 
-	await assertFails(/Waited 0.5 seconds for the text "All changes saved" to appear/,
-		"wait", "--text", "All changes saved", "--timeout", "0.5");
+	await assertFails(/Waited 500 ms for the text "All changes saved" to appear/,
+		"wait", "--text", "All changes saved", "--timeout", "500");
 	await json("click", ref("Later"));
 	assert.deepEqual(await json("wait", "--text", "all changes SAVED"), { tab: "t1", url: saved });
 	assert.equal((await json("wait", "--url", "saved=1")).url, saved);
-	await json("wait", "--selector", "#message");
-	await assertFails(/to disappear/, "wait", "--selector", "#message", "--gone", "--timeout", "0.5");
+	await json("wait", "--selector", "#message", "--timeout", "0");
+	await assertFails(/Waited 0 ms/, "wait", "--text", "never", "--timeout", "0");
+	await assertFails(/to disappear/, "wait", "--selector", "#message", "--gone", "--timeout", "500");
 	await json("click", ref("Later"));
 	await json("wait", "--selector", "#message", "--gone");
 	await json("wait", "--text", "All changes saved", "--gone");

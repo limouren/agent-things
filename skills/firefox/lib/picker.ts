@@ -158,7 +158,7 @@ export async function pickElements(
 	const frame = page.mainFrame();
 	const { promise: interrupted, reject: interrupt } = Promise.withResolvers<never>();
 	const timer = setTimeout(
-		() => interrupt(new FirefoxError(`The user did not pick an element within ${timeoutMs / 1000} seconds.`)),
+		() => interrupt(new FirefoxError(`The user did not pick an element within ${timeoutMs} ms.`)),
 		timeoutMs,
 	);
 	const onAbort = () => interrupt(new FirefoxError("The pick command ended before the user picked an element."));

@@ -172,7 +172,7 @@ export class Downloads {
 				if (!timeout.aborted) throw error;
 				const active = records.filter((record) => !hasEnded(record)).map(({ info }) => `${info.id} ${info.filename}`);
 				throw new FirefoxError(
-					`Waited ${timeoutMs / 1000} seconds for ${active.length > 0 ? `the end of ${active.join(", ")}` : "a download to start"}.`,
+					`Waited ${timeoutMs} ms for ${active.length > 0 ? `the end of ${active.join(", ")}` : "a download to start"}.`,
 				);
 			}
 		}

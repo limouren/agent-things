@@ -56,11 +56,11 @@ export function parseCount(value: string) {
 	return count;
 }
 
-export function parseTimeout(value: string) {
-	const seconds = parsePositiveNumber(value);
+export function parseTimeoutMs(value: string) {
+	const ms = parseCount(value);
 	// Longer delays overflow Node's timers, which would then fire at once.
-	if (seconds > 86_400) throw new InvalidArgumentError("Use at most 86400 seconds.");
-	return seconds;
+	if (ms > 86_400_000) throw new InvalidArgumentError("Use at most 86400000 ms.");
+	return ms;
 }
 
 function parsePixels(value: string) {
@@ -214,10 +214,9 @@ export function addBrowsingCommands(program: Command) {
 		.command("pick")
 		.description("ask the user to click elements in the visible Firefox, and print their references")
 		.argument("<message>", "what the user must pick")
-		.option("--timeout <seconds>", "how long to wait for the user", parseTimeout, 300)
+		.option("--timeout <ms>", "how long to wait for the user in milliseconds", parseTimeoutMs, 300_000)
 		.addOption(tabOption())
-		.action(async (message: string, { tab, timeout }: TabTarget & { timeout: number }) => {
-			const timeoutMs = timeout * 1000;
+		.action(async (message: string, { tab, timeout: timeoutMs }: TabTarget & { timeout: number }) => {
 			// The service reports its own timeout. The margin covers commands that run before this one.
 			const picked = await browse("pick", { tab, message, timeoutMs }, { timeoutMs: timeoutMs + 120_000 });
 			printResult(picked, describePicked, program.opts());

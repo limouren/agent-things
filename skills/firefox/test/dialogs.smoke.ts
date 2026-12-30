@@ -10,7 +10,7 @@ async function openDialogs(t: TestContext) {
 		cacheDir,
 		json,
 		url,
-		waitForLog: (text: string) => json("wait", "--text", text, "--timeout", "5"),
+		waitForLog: (text: string) => json("wait", "--text", text, "--timeout", "5000"),
 		assertFails: async (message: RegExp, ...args: string[]) => {
 			const { exitCode, stdout, stderr } = await runCli(cacheDir, ...args);
 			assert.equal(exitCode, 1, stdout);
@@ -77,7 +77,7 @@ test("a dialog can be answered while another command waits", async (t) => {
 	const { json, waitForLog } = await openDialogs(t);
 	await json("open", "about:blank", "--new");
 	await json("click", "css=#confirm", "--tab", "t1");
-	const waiting = json("wait", "--text", "never", "--timeout", "15").then(() => "ended", () => "ended");
+	const waiting = json("wait", "--text", "never", "--timeout", "15000").then(() => "ended", () => "ended");
 	await json("dialog", "accept", "--tab", "t1");
 	assert.equal(await Promise.race([waiting, "still waiting"]), "still waiting");
 	await waiting;

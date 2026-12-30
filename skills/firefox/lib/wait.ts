@@ -66,10 +66,9 @@ export async function waitUntil(
 ) {
 	signal.throwIfAborted();
 	const { promise: interrupted, reject: interrupt } = Promise.withResolvers<never>();
-	const timer = setTimeout(
-		() => interrupt(new FirefoxError(`Waited ${timeoutMs / 1000} seconds for ${describe(condition)}.`)),
-		timeoutMs,
-	);
+	const timeoutError = () => new FirefoxError(`Waited ${timeoutMs} ms for ${describe(condition)}.`);
+	// A zero timeout allows one browser round trip, but no polling.
+	const timer = setTimeout(() => interrupt(timeoutError()), timeoutMs || 5_000);
 	const onAbort = () => interrupt(signal.reason);
 	const onClose = () => interrupt(new FirefoxError(`The tab closed during the wait for ${describe(condition)}.`));
 	// The condition usually depends on scripts, which do not run while the page shows a dialog.
@@ -82,6 +81,7 @@ export async function waitUntil(
 	page.on("close", onClose);
 	try {
 		while (!await Promise.race([interrupted, isMet(page, condition)])) {
+			if (timeoutMs === 0) throw timeoutError();
 			await Promise.race([interrupted, sleep(100)]);
 		}
 	} finally {

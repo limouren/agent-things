@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { type Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { browse, parseTimeout, tabOption } from "./browsing-commands.ts";
+import { browse, tabOption } from "./browsing-commands.ts";
 import { describeDialog, hideText, printResult } from "./output.ts";
 import type { ActionResult, ElementTarget, TabTarget, WaitCondition } from "./protocol.ts";
 
@@ -20,6 +20,14 @@ function parseTarget(value: string): ElementTarget {
 function parseNonEmpty(value: string) {
 	if (!value.trim()) throw new InvalidArgumentError("Use a value that is not empty.");
 	return value;
+}
+
+const MAX_WAIT_MS = 30_000;
+
+function parseWaitTimeoutMs(value: string) {
+	const ms = Number(value);
+	if (!value.trim() || !Number.isFinite(ms)) throw new InvalidArgumentError("Use a number of milliseconds.");
+	return Math.min(MAX_WAIT_MS, Math.max(0, ms));
 }
 
 function targetName({ ref, selector }: ElementTarget) {
@@ -104,13 +112,15 @@ export function addInteractionCommands(program: Command) {
 			.argParser(parseNonEmpty).conflicts("url"))
 		.addOption(new Option("--url <part>", "wait for a URL that contains this text").argParser(parseNonEmpty))
 		.addOption(new Option("--gone", "wait until the text or element is not visible").conflicts("url"))
-		.option("--timeout <seconds>", "how long to wait", parseTimeout, 30)
+		.option("--timeout <ms>", `milliseconds to wait (0 checks once, capped at ${MAX_WAIT_MS})`, parseWaitTimeoutMs, 5_000)
 		.addOption(tabOption())
-		.action(async ({ tab, timeout, ...condition }: TabTarget & WaitCondition & { timeout: number }, command: Command) => {
+		.action(async (
+			{ tab, timeout: timeoutMs, ...condition }: TabTarget & WaitCondition & { timeout: number },
+			command: Command,
+		) => {
 			if (condition.text === undefined && condition.selector === undefined && condition.url === undefined) {
 				command.error("error: use --text, --selector or --url");
 			}
-			const timeoutMs = timeout * 1000;
 			// The service reports its own timeout. The margin covers commands that run before this one.
 			const result = await browse("wait", { tab, condition, timeoutMs }, { timeoutMs: timeoutMs + 120_000 });
 			printResult(result, ({ url }) => `✓ Ready: ${url}`, program.opts());

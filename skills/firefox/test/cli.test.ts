@@ -11,15 +11,30 @@ import { isolatedCache, isolatedSession, runCli, runScript } from "./support.ts"
 async function serveReply(t: TestContext, cacheDir: string, reply: string) {
 	const runtimeDir = join(cacheDir, "runtime");
 	await mkdir(runtimeDir);
-	const server = createServer((socket) => socket.once("data", () => socket.end(reply)));
+	const requests: string[] = [];
+	const server = createServer((socket) => socket.once("data", (data) => {
+		requests.push(data.toString());
+		socket.end(reply);
+	}));
 	await new Promise<void>((resolve) => server.listen(join(runtimeDir, "interactive.sock"), resolve));
 	t.after(() => server.close());
+	return requests;
 }
 
 test("help lists commands by group", async (t) => {
 	const { exitCode, stdout } = await runCli(await isolatedCache(t), "--help");
 	assert.equal(exitCode, 0);
 	assert.match(stdout, /Session:\n +start .*\n(?: +.*\n)* +status .*\n +stop /);
+});
+
+test("wait sends milliseconds with the Firefox MCP default and cap", async (t) => {
+	const cacheDir = await isolatedCache(t);
+	const requests = await serveReply(t, cacheDir, '{"ok":true,"result":{"tab":"t1","url":"about:blank"}}\n');
+	for (const options of [[], ["--timeout", "3000"], ["--timeout", "30001"], ["--timeout", "0"]]) {
+		const { exitCode, stderr } = await runCli(cacheDir, "wait", "--text", "Ready", ...options);
+		assert.equal(exitCode, 0, stderr);
+	}
+	assert.deepEqual(requests.map((request) => JSON.parse(request).params.timeoutMs), [5000, 3000, 30000, 0]);
 });
 
 test("an unknown command fails with one error on stderr", async (t) => {

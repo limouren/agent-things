@@ -25,14 +25,14 @@ test("downloads are saved, reported once by wait, and cleared without deleting f
 	});
 	assert.equal(await readFile(report.path!, "utf8"), "first second");
 
-	const none = await runCli(cacheDir, "downloads", "wait", "--timeout", "0.5");
+	const none = await runCli(cacheDir, "downloads", "wait", "--timeout", "500");
 	assert.equal(none.exitCode, 1);
-	assert.match(none.stderr, /Waited 0.5 seconds for a download to start/);
+	assert.match(none.stderr, /Waited 500 ms for a download to start/);
 
 	await json("click", "css=#slow");
-	const early = await runCli(cacheDir, "downloads", "wait", "--timeout", "0.3");
+	const early = await runCli(cacheDir, "downloads", "wait", "--timeout", "300");
 	assert.equal(early.exitCode, 1);
-	assert.match(early.stderr, /Waited 0.3 seconds for (the end of d2 slow.txt|a download to start)/);
+	assert.match(early.stderr, /Waited 300 ms for (the end of d2 slow.txt|a download to start)/);
 	await json("wait", "--text", "Slow");
 	assert.equal((await list()).at(-1)!.state, "in-progress");
 	await json("downloads", "clear");

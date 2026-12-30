@@ -49,7 +49,7 @@ test("the picker returns elements and leaves nothing behind", async (t) => {
 	assert.equal(await cancelled.picking, null);
 
 	const late = await startPicking({ timeoutMs: 1_000 });
-	await assert.rejects(late.picking, /did not pick an element within 1 seconds/);
+	await assert.rejects(late.picking, /did not pick an element within 1000 ms/);
 	assert.equal(await bannerIsShown(page), false);
 
 	const client = new AbortController();
