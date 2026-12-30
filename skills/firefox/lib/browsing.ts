@@ -19,7 +19,7 @@ import {
 	uploadFile,
 } from "./interactions.ts";
 import { FirefoxError } from "./ipc.ts";
-import { handleNode } from "./isolated-page.ts";
+import { bidiConnection, callIsolated, frameId, handleNode } from "./isolated-page.ts";
 import { parsePageUrl } from "./page-url.ts";
 import { pickElements } from "./picker.ts";
 import type { ActionResult, BrowsingMethods, ElementTarget, TabTarget } from "./protocol.ts";
@@ -36,6 +36,7 @@ type BrowsingHandlers = {
 
 const METHODS: Record<keyof BrowsingMethods, true> = {
 	open: true,
+	history: true,
 	tabs: true,
 	selectTab: true,
 	closeTab: true,
@@ -46,6 +47,7 @@ const METHODS: Record<keyof BrowsingMethods, true> = {
 	click: true,
 	hover: true,
 	fill: true,
+	fillForm: true,
 	type: true,
 	key: true,
 	drag: true,
@@ -154,19 +156,54 @@ export class BrowsingSession implements BrowsingHandlers {
 		return this.#selected;
 	}
 
-	async open({ url, ...target }: BrowsingMethods["open"]["params"]) {
+	async open({ url, wait, ...target }: BrowsingMethods["open"]["params"]) {
 		const pageUrl = parsePageUrl(url);
 		const page = await this.#pageToOpenIn(target);
 		this.#dialogs.requireNone(page);
 		if (this.#maskWebDriver) await installWebDriverMask(page);
+		if (wait === "none") {
+			// Puppeteer's goto always waits at least until DOMContentLoaded.
+			const navigation = bidiConnection(this.#browser).send("browsingContext.navigate", {
+				context: frameId(page.mainFrame()), url: pageUrl, wait,
+			});
+			const dialog = await this.#dialogs.runUntilDialog(page, withTimeout(navigation, 30_000, "Starting navigation"));
+			return { tab: this.#tabId(page), url: pageUrl, started: true, dialog };
+		}
 		const earlierDownload = this.#downloads.latestIn(page);
 		const dialog = await this.#dialogs.runUntilDialog(
 			page,
-			page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }),
+			page.goto(pageUrl, { waitUntil: wait === "complete" ? "load" : "domcontentloaded", timeout: 30_000 }),
 		);
 		const latestDownload = this.#downloads.latestIn(page);
 		const download = latestDownload === earlierDownload ? undefined : latestDownload;
 		return { tab: this.#tabId(page), url: page.url(), dialog, download };
+	}
+
+	async #traverseHistory(page: Page, direction: "back" | "forward") {
+		const connection = bidiConnection(this.#browser);
+		const frame = page.mainFrame();
+		const context = frameId(frame);
+		try {
+			await connection.send("browsingContext.traverseHistory", { context, delta: direction === "back" ? -1 : 1 });
+		} catch (error) {
+			if (error instanceof Error && error.message.includes("no such history entry")) {
+				throw new FirefoxError(`Cannot go ${direction}: no such history entry.`, { cause: error });
+			}
+			throw error;
+		}
+		// Back/forward cache restores fire no DOMContentLoaded. Puppeteer would time out and keep the previous URL.
+		const { data: url } = await callIsolated(frame, () => [JSON.stringify(location.href)]);
+		if (url !== page.url()) {
+			connection.emit("browsingContext.historyUpdated", { context, url, timestamp: Date.now() });
+		}
+	}
+
+	async history({ tab, direction }: BrowsingMethods["history"]["params"]) {
+		const page = await this.#targetPage(tab);
+		this.#dialogs.requireNone(page);
+		const navigation = withTimeout(this.#traverseHistory(page, direction), 30_000, "History navigation");
+		const dialog = await this.#dialogs.runUntilDialog(page, navigation);
+		return { tab: this.#tabId(page), url: page.url(), dialog };
 	}
 
 	async tabs() {
@@ -259,8 +296,8 @@ export class BrowsingSession implements BrowsingHandlers {
 		return { tab: this.#tabId(page), dialog };
 	}
 
-	async click({ tab, target }: BrowsingMethods["click"]["params"]) {
-		return this.#act({ tab }, async (page) => clickElement(page, await this.#actionTarget(page, target)));
+	async click({ tab, target, double }: BrowsingMethods["click"]["params"]) {
+		return this.#act({ tab }, async (page) => clickElement(page, await this.#actionTarget(page, target), double));
 	}
 
 	async hover({ tab, target }: BrowsingMethods["hover"]["params"]) {
@@ -272,9 +309,30 @@ export class BrowsingSession implements BrowsingHandlers {
 			enterText(page, await this.#actionTarget(page, target), text, { replace: true }));
 	}
 
-	async type({ tab, target, text }: BrowsingMethods["type"]["params"]) {
-		return this.#act({ tab }, async (page) =>
-			enterText(page, await this.#actionTarget(page, target), text, { replace: false }));
+	async fillForm({ tab, fields }: BrowsingMethods["fillForm"]["params"], signal: AbortSignal) {
+		const page = await this.#targetPage(tab);
+		this.#dialogs.requireNone(page);
+		const id = this.#tabId(page);
+		// Bind the fields before typing. A page change must not redirect a later value to a new control.
+		const targets = await Promise.all(fields.map(({ target }) => this.#actionTarget(page, target)));
+		let filled = 0;
+		for (const [index, target] of targets.entries()) {
+			signal.throwIfAborted();
+			const result = await this.#act({ tab: id }, (page) => enterText(page, target, fields[index].text, { replace: true }));
+			if (result.dialog) return { ...result, filled };
+			filled += 1;
+		}
+		return { tab: id, filled };
+	}
+
+	async type({ tab, target, text, submitKey }: BrowsingMethods["type"]["params"], signal: AbortSignal) {
+		return this.#act({ tab }, async (page) => {
+			await enterText(page, target && await this.#actionTarget(page, target), text, { replace: false });
+			if (submitKey) {
+				signal.throwIfAborted();
+				await pressKey(page, submitKey);
+			}
+		});
 	}
 
 	async key({ tab, key, target }: BrowsingMethods["key"]["params"]) {

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { type Command, InvalidArgumentError, Option } from "commander";
+import { Argument, type Command, InvalidArgumentError, Option } from "commander";
 import { ensureFirefox, FirefoxError, FirefoxUnavailableError, request } from "./ipc.ts";
 import { describeDialog, printResult } from "./output.ts";
 import { parsePageUrl } from "./page-url.ts";
@@ -80,12 +80,12 @@ export function tabOption() {
 	return new Option("--tab <id>", "use this tab instead of the selected tab");
 }
 
-function describeOpened({ tab, url, dialog, download }: BrowsingMethods["open"]["result"]) {
+function describeOpened({ tab, url, dialog, download, started }: BrowsingMethods["open"]["result"]) {
 	if (dialog) return `The page in ${tab} did not finish loading.\n${describeDialog(dialog)}`;
 	if (download !== undefined) {
 		return `✓ Started download ${download}. ${tab} still shows ${url}\nRun \`firefox downloads wait\` to get the file.`;
 	}
-	return `✓ Opened in ${tab}: ${url}`;
+	return `✓ ${started ? "Started navigation" : "Opened"} in ${tab}: ${url}`;
 }
 
 function describeTab({ id, url, title, selected }: TabInfo) {
@@ -179,12 +179,23 @@ export function addBrowsingCommands(program: Command) {
 		.description("open a URL in the selected tab, or in a new tab if no tab is selected")
 		.argument("<url>", "complete URL", parseUrl)
 		.option("--new", "open and select a new tab")
+		.addOption(new Option("--wait <state>", "return at navigation start, DOMContentLoaded or load")
+			.choices(["none", "interactive", "complete"]).default("interactive"))
 		.addOption(tabOption().conflicts("new"))
-		.action(async (url: string, { new: newTab, tab }: TabTarget & { new?: boolean }) => printResult(
-			await browse("open", { url, newTab, tab }),
+		.action(async (url: string, { new: newTab, tab, wait }: TabTarget & {
+			new?: boolean; wait: BrowsingMethods["open"]["params"]["wait"];
+		}) => printResult(
+			await browse("open", { url, newTab, tab, wait }),
 			describeOpened,
 			program.opts(),
 		));
+	program
+		.command("history")
+		.description("go back or forward one step in the tab's history")
+		.addArgument(new Argument("<direction>").choices(["back", "forward"]))
+		.addOption(tabOption())
+		.action(async (direction: "back" | "forward", { tab }: TabTarget) =>
+			printResult(await browse("history", { tab, direction }), describeOpened, program.opts()));
 	addTabCommands(program);
 	program
 		.command("read")

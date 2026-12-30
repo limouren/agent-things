@@ -36,6 +36,21 @@ test("commands use the selected tab, and never guess after it closes", async (t)
 	assert.match((await runCli(cacheDir, "tabs", "close", "t1")).stderr, /only tab/);
 });
 
+test("navigation readiness and history use the requested tab", async (t) => {
+	const { cacheDir, json, baseUrl } = await startBrowsing(t);
+	const page = `${baseUrl}/page.html`;
+	const article = `${baseUrl}/article.html`;
+	assert.deepEqual(await json("open", page, "--wait", "none"), { tab: "t1", url: page, started: true });
+	await json("wait", "--text", "Saved.");
+	await json("open", article, "--wait", "complete");
+	await json("open", "about:blank", "--new", "--wait", "interactive");
+	assert.deepEqual(await json("history", "back", "--tab", "t1"), { tab: "t1", url: page });
+	assert.equal((await json("snapshot", "--tab", "t1")).url, page);
+	assert.deepEqual(await json("history", "forward", "--tab", "t1"), { tab: "t1", url: article });
+	assert.equal((await json("snapshot")).url, "about:blank");
+	assert.match((await runCli(cacheDir, "history", "forward", "--tab", "t1")).stderr, /no such history entry/);
+});
+
 test("read uses the live page, or loads a URL separately, and keeps code whitespace", async (t) => {
 	const { json, baseUrl } = await startBrowsing(t);
 	const page = `${baseUrl}/page.html`;

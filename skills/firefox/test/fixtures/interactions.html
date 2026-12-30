@@ -51,6 +51,7 @@
 				if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "k") log(`shortcut trusted=${event.isTrusted}`);
 			});
 			for (const button of document.querySelectorAll("button")) logFrom(button, "click", () => `clicked ${button.textContent}`);
+			logFrom(document.querySelector(".twin"), "dblclick", () => "double click");
 			byId("later").addEventListener("click", () => setTimeout(() => {
 				byId("message").hidden = !byId("message").hidden;
 				history.pushState(null, "", "?saved=1");

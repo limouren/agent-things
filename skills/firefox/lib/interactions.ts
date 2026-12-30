@@ -165,7 +165,7 @@ async function reachablePoint(target: ActionTarget, { mayScroll = true } = {}): 
 	return data;
 }
 
-export async function clickElement(page: Page, target: ActionTarget) {
+export async function clickElement(page: Page, target: ActionTarget, double = false) {
 	const { data: isDisabled } = await callIsolated(
 		target.frame,
 		(element: Element) => [JSON.stringify(element.matches(":disabled"))],
@@ -173,7 +173,7 @@ export async function clickElement(page: Page, target: ActionTarget) {
 	);
 	if (isDisabled) throw new FirefoxError(`${target.name} is disabled.`);
 	const { x, y } = await reachablePoint(target);
-	await frameInput(page, target.frame).mouse.click(x, y);
+	await frameInput(page, target.frame).mouse.click(x, y, { count: double ? 2 : 1 });
 }
 
 export async function hoverElement(page: Page, target: ActionTarget) {
@@ -239,9 +239,14 @@ async function press(keyboard: Keyboard, modifiers: KeyInput[], key: KeyInput) {
 }
 
 /** With `replace`, the text replaces the current value. Otherwise it goes to the insertion point. */
-export async function enterText(page: Page, target: ActionTarget, value: string, { replace }: { replace: boolean }) {
+export async function enterText(page: Page, target: ActionTarget | undefined, value: string, { replace }: { replace: boolean }) {
 	await requireFocus(page);
 	const text = value.replace(/\r\n?/g, "\n");
+	if (!target) {
+		const frame = await focusedFrame(page);
+		await frameInput(page, frame).keyboard.type(text);
+		return;
+	}
 	const { data } = await callIsolated(target.frame, prepareText, target.node, text, replace);
 	rejectProblem(target, data);
 	if (!data.needsTyping) return;
@@ -274,10 +279,23 @@ async function focusedFrame(page: Page) {
 	}
 }
 
+const MODIFIERS = new Map<string, KeyInput>([
+	["ctrl", "Control"], ["control", "Control"], ["shift", "Shift"], ["alt", "Alt"],
+	["meta", "Meta"], ["cmd", "Meta"], ["command", "Meta"], ["win", "Meta"], ["super", "Meta"],
+]);
+
 /** Presses a key such as "Enter" or "Control+Shift+a", in the element or else where the focus is. */
 export async function pressKey(page: Page, combination: string, target?: ActionTarget) {
 	await requireFocus(page);
-	const [, modifiers, key] = /^((?:(?:Alt|Control|Meta|Shift)\+)*)(.+)$/s.exec(combination)!;
+	const modifiers: KeyInput[] = [];
+	let key = combination;
+	while (key.includes("+") && key !== "+") {
+		const separator = key.indexOf("+");
+		const modifier = MODIFIERS.get(key.slice(0, separator).toLowerCase());
+		if (!modifier) throw new FirefoxError("Unknown key modifier.");
+		modifiers.push(modifier);
+		key = key.slice(separator + 1);
+	}
 	if (target) {
 		const { data: isFocused } = await callIsolated(target.frame, (element: Element) => {
 			(element as HTMLElement).focus();
@@ -286,7 +304,7 @@ export async function pressKey(page: Page, combination: string, target?: ActionT
 		if (!isFocused) throw new FirefoxError(`${target.name} did not take the focus.`);
 	}
 	const { keyboard } = frameInput(page, target?.frame ?? await focusedFrame(page));
-	await press(keyboard, modifiers.split("+").slice(0, -1) as KeyInput[], (key === "Space" ? " " : key) as KeyInput);
+	await press(keyboard, modifiers, (key === "Space" ? " " : key) as KeyInput);
 }
 
 export async function checkUploadFile(path: string) {

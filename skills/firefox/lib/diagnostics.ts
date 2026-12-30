@@ -6,7 +6,6 @@ import { watchFrames, watchPages } from "./page-events.ts";
 import type {
 	BrowsingMethods,
 	ConsoleEntry,
-	ConsoleLevel,
 	EventList,
 	NetworkRequest,
 	NetworkRequestDetails,
@@ -19,8 +18,6 @@ const MAX_REQUESTS = 1_000;
 const MAX_FUNCTION_NAME_LENGTH = 100;
 const MAX_STACK_FRAMES = 5;
 const MAX_VALUE_DEPTH = 4;
-
-const LEVELS: ConsoleLevel[] = ["debug", "info", "warn", "error"];
 
 /** Other headers can contain credentials or personal data. */
 const RECORDED_HEADERS = [
@@ -165,9 +162,8 @@ export class Diagnostics {
 		return events;
 	}
 
-	listConsole(page: Page, { level = "debug", limit }: BrowsingMethods["listConsole"]["params"]) {
-		const minimum = LEVELS.indexOf(level);
-		return this.#eventsOf(page).console.list((entry) => LEVELS.indexOf(entry.level) >= minimum, limit);
+	listConsole(page: Page, { level, limit }: BrowsingMethods["listConsole"]["params"]) {
+		return this.#eventsOf(page).console.list((entry) => level === undefined || entry.level === level, limit);
 	}
 
 	clearConsole(page: Page) {

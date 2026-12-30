@@ -204,9 +204,13 @@ type ActionParams = TabTarget & { target: ElementTarget };
 
 export interface BrowsingMethods {
 	open: {
-		params: TabTarget & { url: string; newTab?: boolean };
+		params: TabTarget & { url: string; newTab?: boolean; wait?: "none" | "interactive" | "complete" };
 		/** The download is set if the URL started one. The tab then keeps its page. */
-		result: ActionResult & { url: string; download?: string };
+		result: ActionResult & { url: string; download?: string; started?: boolean };
+	};
+	history: {
+		params: TabTarget & { direction: "back" | "forward" };
+		result: ActionResult & { url: string };
 	};
 	tabs: { params: Record<string, never>; result: TabInfo[] };
 	selectTab: { params: { tab: string }; result: { tab: string; url: string } };
@@ -219,10 +223,17 @@ export interface BrowsingMethods {
 	snapshot: { params: TabTarget & { selector?: string; limit: number }; result: PageSnapshot };
 	/** The result is null if the user cancels. */
 	pick: { params: TabTarget & { message: string; timeoutMs: number }; result: PickedElement[] | null };
-	click: { params: ActionParams; result: ActionResult };
+	click: { params: ActionParams & { double?: boolean }; result: ActionResult };
 	hover: { params: ActionParams; result: ActionResult };
 	fill: { params: ActionParams & { text: string }; result: ActionResult };
-	type: { params: ActionParams & { text: string }; result: ActionResult };
+	fillForm: {
+		params: TabTarget & { fields: { target: ElementTarget; text: string }[] };
+		result: ActionResult & { filled: number };
+	};
+	type: {
+		params: TabTarget & { target?: ElementTarget; text: string; submitKey?: string };
+		result: ActionResult;
+	};
 	/** Without a target, the focused element receives the key. */
 	key: { params: TabTarget & { key: string; target?: ElementTarget }; result: ActionResult };
 	drag: { params: ActionParams & { destination: ElementTarget }; result: ActionResult };

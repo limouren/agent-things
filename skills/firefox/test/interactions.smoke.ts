@@ -43,9 +43,9 @@ test("fields receive trusted input and report their changes", async (t) => {
 	await json("key", "Control+a");
 	await json("key", "Backspace");
 	await assertLog("name= trusted=true");
-	await json("key", "Control+Shift+k");
+	await json("key", "ctrl+shift+k");
 	await assertLog("shortcut trusted=true");
-	await json("key", "Enter", ref("Name"));
+	await json("type", "test", "--submit-key", "Enter");
 	await assertLog("submitted");
 
 	await json("fill", ref("Note"), "one\ntwo");
@@ -63,7 +63,19 @@ test("fields receive trusted input and report their changes", async (t) => {
 	await assertFails(/is not a text field/, "type", ref("Later"), "text");
 	await assertFails(/Unknown key/, "key", "Control+Entr");
 	await json("type", ref("Name"), "a");
-	await assertLog("name=a trusted=true");
+	await assertLog("name=testa trusted=true");
+});
+
+test("batch fill accepts target/value pairs and typing uses the focused frame", async (t) => {
+	const { json, ref, assertFails } = await openInteractions(t);
+	await assertFails(/value for each target/, "fill-form", ref("Name"), "First", ref("Plan"));
+	assert.deepEqual(await json("fill-form", ref("Name"), "Alice", "css=#plan", "Team", ref("Email"), "a@b.co"),
+		{ tab: "t1", filled: 3 });
+	await json("key", "End");
+	await json("type", "m");
+	const { elements }: PageSnapshot = await json("snapshot");
+	assert.equal(elements.find(({ name }) => name === "Email")!.value, "a@b.com");
+	assert.equal(elements.find(({ name }) => name === "Name")!.value, "Alice");
 });
 
 test("text for a field never appears in the output", async (t) => {
@@ -75,6 +87,7 @@ test("text for a field never appears in the output", async (t) => {
 	await assertLog("length=8 trusted=true");
 	for (const args of [
 		["fill", ref("Secret"), secret],
+		["fill-form", "--", ref("Secret"), secret, "invalid", secret],
 		["fill", "--", secret, ref("Secret")],
 		["type", "--", ref("Secret"), secret, "extra"],
 		["fill", "--", ref("Plan"), secret],
@@ -104,6 +117,8 @@ test("the mouse reaches only the intended element", async (t) => {
 	await assertLog("dropped card");
 	await json("click", "css=.twin:first-of-type");
 	await assertLog("clicked Twin trusted=true");
+	await json("click", "css=.twin:first-of-type", "--double");
+	await assertLog("double click trusted=true");
 
 	await json("fill", ref("Email"), "b@example.com");
 	await json("click", ref("Accept terms"));
@@ -136,7 +151,8 @@ test("wait follows later changes and fails after its timeout", async (t) => {
 	await assertFails(/Waited 500 ms for the text "All changes saved" to appear/,
 		"wait", "--text", "All changes saved", "--timeout", "500");
 	await json("click", ref("Later"));
-	assert.deepEqual(await json("wait", "--text", "all changes SAVED"), { tab: "t1", url: saved });
+	assert.deepEqual(await json("wait", "--text", "All changes saved"), { tab: "t1", url: saved });
+	await assertFails(/to appear/, "wait", "--text", "all changes SAVED", "--timeout", "0");
 	assert.equal((await json("wait", "--url", "saved=1")).url, saved);
 	await json("wait", "--selector", "#message", "--timeout", "0");
 	await assertFails(/Waited 0 ms/, "wait", "--text", "never", "--timeout", "0");
@@ -145,6 +161,12 @@ test("wait follows later changes and fails after its timeout", async (t) => {
 	await json("wait", "--selector", "#message", "--gone");
 	await json("wait", "--text", "All changes saved", "--gone");
 	await assertFails(/not a valid selector/, "wait", "--selector", "##");
+	await json("wait", "--selector", "#email", "--gone"); // The form is cross-origin here.
+	await json("open", `${baseUrl}/form.html`);
+	for (const selector of ["#in-shadow", "#inner"]) {
+		await json("wait", "--selector", selector);
+		await assertFails(/to disappear/, "wait", "--selector", selector, "--gone", "--timeout", "0");
+	}
 });
 
 test("no command or request evaluates JavaScript", async (t) => {

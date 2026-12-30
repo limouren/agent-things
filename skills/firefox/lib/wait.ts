@@ -5,7 +5,7 @@ import { FirefoxError } from "./ipc.ts";
 import { callIsolated, type PageResult } from "./isolated-page.ts";
 import type { WaitCondition } from "./protocol.ts";
 
-/** Ignores letter case, because CSS can change it. Runs in the page. */
+/** Runs in the page. */
 function showsText(expected: string): PageResult {
 	const textOf = (element: Element): string => {
 		const { display, visibility } = getComputedStyle(element);
@@ -20,15 +20,26 @@ function showsText(expected: string): PageResult {
 		}).join("");
 		return ["inline", "contents"].includes(display) ? text : ` ${text} `;
 	};
-	const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+	const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 	const root = document.body ?? document.documentElement;
 	return [JSON.stringify(root !== null && normalize(textOf(root)).includes(normalize(expected)))];
 }
 
 /** Runs in the page. */
 function showsSelector(selector: string): PageResult {
-	return [JSON.stringify([...document.querySelectorAll(selector)].some((element) =>
-		element.checkVisibility({ opacityProperty: true, visibilityProperty: true })))];
+	const roots: (Document | ShadowRoot)[] = [document];
+	for (const root of roots) {
+		for (const match of root.querySelectorAll(selector)) {
+			if (match.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return ["true"];
+		}
+		for (const element of root.querySelectorAll("*")) {
+			if (element.shadowRoot) roots.push(element.shadowRoot);
+			if (element.localName !== "iframe" && element.localName !== "frame") continue;
+			const child = (element as HTMLIFrameElement).contentDocument;
+			if (child && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) roots.push(child);
+		}
+	}
+	return ["false"];
 }
 
 /** Returns undefined if the frame does not answer. */

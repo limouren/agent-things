@@ -46,9 +46,12 @@ export function addInteractionCommands(program: Command) {
 		.command("click")
 		.description("click an element")
 		.argument("<target>", TARGET_HELP, parseTarget)
+		.option("--double", "double-click the element")
 		.addOption(tabOption())
-		.action(async (target: ElementTarget, { tab }: TabTarget) =>
-			printAction(await browse("click", { tab, target }), `Clicked ${targetName(target)}`));
+		.action(async (target: ElementTarget, { tab, double }: TabTarget & { double?: boolean }) => {
+			const result = await browse("click", { tab, target, double });
+			printAction(result, `${double ? "Double-clicked" : "Clicked"} ${targetName(target)}`);
+		});
 	program
 		.command("hover")
 		.description("move the mouse to an element")
@@ -66,18 +69,35 @@ export function addInteractionCommands(program: Command) {
 		.action(async (target: ElementTarget, text: string, { tab }: TabTarget) =>
 			printAction(await browse("fill", { tab, target, text }), `Filled ${targetName(target)}`));
 	program
-		.command("type")
-		.description("type text into a field without removing its value; a line break presses Enter")
-		.argument("<target>", TARGET_HELP, parseTarget)
-		.argument("<text>", "text to type")
+		.command("fill-form")
+		.description("fill fields in order, for example: fill-form e1 Alice e2 Smith")
+		.argument("<fields...>", "pairs of target and value; use an empty value to clear a field")
 		.addOption(tabOption())
 		.exitOverride(hideText)
-		.action(async (target: ElementTarget, text: string, { tab }: TabTarget) =>
-			printAction(await browse("type", { tab, target, text }), `Typed into ${targetName(target)}`));
+		.action(async (args: string[], { tab }: TabTarget, command: Command) => {
+			if (args.length % 2) command.error("error: supply a value for each target");
+			const fields = [];
+			for (let i = 0; i < args.length; i += 2) fields.push({ target: parseTarget(args[i]), text: args[i + 1] });
+			const result = await browse("fillForm", { tab, fields });
+			printAction(result, `Filled ${result.filled} of ${fields.length} fields`);
+		});
+	program
+		.command("type")
+		.description("type into the focused field or a target without removing its value; a line break presses Enter")
+		.argument("<target-or-text>", "text for the current focus, or a target followed by text")
+		.argument("[text]", "text to type when a target is given")
+		.option("--submit-key <key>", "press this key after typing, for example Enter", parseNonEmpty)
+		.addOption(tabOption())
+		.exitOverride(hideText)
+		.action(async (first: string, second: string | undefined, { tab, submitKey }: TabTarget & { submitKey?: string }) => {
+			const target = second === undefined ? undefined : parseTarget(first);
+			const result = await browse("type", { tab, target, text: second ?? first, submitKey });
+			printAction(result, target ? `Typed into ${targetName(target)}` : "Typed at the current focus");
+		});
 	program
 		.command("key")
 		.description("press a key, with optional modifiers")
-		.argument("<key>", "for example Enter, Tab, ArrowDown, a or Control+Shift+a; modifiers: Alt, Control, Meta, Shift", parseNonEmpty)
+		.argument("<key>", "for example Enter, Tab, ArrowDown, ctrl+shift+a or cmd+k", parseNonEmpty)
 		.argument("[target]", `${TARGET_HELP}; without it, use the focused element`, parseTarget)
 		.addOption(tabOption())
 		.action(async (key: string, target: ElementTarget | undefined, { tab }: TabTarget) =>
@@ -106,9 +126,9 @@ export function addInteractionCommands(program: Command) {
 	program
 		.command("wait")
 		.description("wait until the page shows a text or an element, or has a URL")
-		.addOption(new Option("--text <text>", "wait for this visible text; letter case does not matter")
+		.addOption(new Option("--text <text>", "wait for this visible text (case-sensitive)")
 			.argParser(parseNonEmpty).conflicts(["selector", "url"]))
-		.addOption(new Option("--selector <css>", "wait for a visible element that matches")
+		.addOption(new Option("--selector <css>", "search the document, open shadow roots and same-origin frames")
 			.argParser(parseNonEmpty).conflicts("url"))
 		.addOption(new Option("--url <part>", "wait for a URL that contains this text").argParser(parseNonEmpty))
 		.addOption(new Option("--gone", "wait until the text or element is not visible").conflicts("url"))

@@ -25,7 +25,7 @@
 		<iframe title="Details" srcdoc="<button id='inner'>Inside frame</button>"></iframe>
 		<ul id="many"></ul>
 		<script>
-			document.querySelector("x-card").attachShadow({ mode: "open" }).innerHTML = "<button>In shadow</button>";
+			document.querySelector("x-card").attachShadow({ mode: "open" }).innerHTML = "<button id='in-shadow'>In shadow</button>";
 			document.querySelector("#many").innerHTML = "<li>Item</li>".repeat(300);
 			document.querySelector("h1").addEventListener("click", () => document.body.prepend(document.createElement("button")));
 			document.querySelector("#tile").addEventListener("click", ({ currentTarget: tile }) => tile.replaceWith(tile.cloneNode(true)));
