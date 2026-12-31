@@ -99,11 +99,10 @@ Requires Pencil.app to be running.
 
 Extensions for [pi](https://github.com/mariozechner/pi-coding-agent).
 
-| Extension                         | Description                                                     |
-| --------------------------------- | --------------------------------------------------------------- |
-| [handoff](#handoff)               | Start a fresh session linked to the current session file        |
-| [notify-on-idle](#notify-on-idle) | Desktop notifications when pi completes tasks                   |
-| [usage](#usage)                   | Show Anthropic + OpenAI subscription usage                      |
+| Extension           | Description                                              |
+| ------------------- | -------------------------------------------------------- |
+| [handoff](#handoff) | Start a fresh session linked to the current session file |
+| [usage](#usage)     | Show Anthropic + OpenAI subscription usage               |
 
 ### handoff
 
@@ -111,19 +110,6 @@ Start a new session linked to the current session without replaying or summarizi
 
 ```bash
 ln -s "$(pwd)/pi-extensions/handoff.ts" ~/.pi/agent/extensions/
-```
-
-### notify-on-idle
-
-Desktop notifications when pi completes tasks while the terminal is unfocused.
-
-Prerequisites:
-
-- `terminal-notifier` (macOS)
-
-```bash
-ln -s "$(pwd)/pi-extensions/notify-on-idle.ts" ~/.pi/agent/extensions/
-ln -s "$(pwd)/pi-extensions/assets" ~/.pi/agent/extensions/
 ```
 
 ### usage
