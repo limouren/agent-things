@@ -99,10 +99,19 @@ Requires Pencil.app to be running.
 
 Extensions for [pi](https://github.com/mariozechner/pi-coding-agent).
 
-| Extension           | Description                                              |
-| ------------------- | -------------------------------------------------------- |
-| [handoff](#handoff) | Start a fresh session linked to the current session file |
-| [usage](#usage)     | Show Anthropic + OpenAI subscription usage               |
+| Extension           | Description                                                        |
+| ------------------- | ------------------------------------------------------------------ |
+| [bg](#bg)           | Move running bash commands to the background and notify on finish  |
+| [handoff](#handoff) | Start a fresh session linked to the current session file           |
+| [usage](#usage)     | Show Anthropic + OpenAI subscription usage                         |
+
+### bg
+
+Move any running `bash` tool command to the background so you can keep chatting with the main session while it runs. Run `/bg` while a command is executing to detach it; the command keeps running and wakes the session with its output when it finishes. Run `/bg` while idle (or `/bg list`, `/bg logs <id>`, `/bg kill <id|all>`, `/bg clear`) to inspect or stop background jobs.
+
+```bash
+ln -s "$(pwd)/pi-extensions/bg.ts" ~/.pi/agent/extensions/
+```
 
 ### handoff
 
