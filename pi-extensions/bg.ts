@@ -24,8 +24,14 @@ const MAX_MEMORY_BUFFER_BYTES = DEFAULT_MAX_BYTES * 2;
 const LOG_PREVIEW_LINES = 30;
 
 type BgJobStatus = "running" | "completed" | "failed" | "timed_out" | "killed";
+type BgJobKillSource = "user" | "session_shutdown";
+
+interface BackgroundBashToolDetails extends BashToolDetails {
+	background: { jobId: number; status: "running"; startedAt: number };
+}
 
 interface BgJobMessageDetails {
+	toolCallId: string;
 	jobId: number;
 	command: string;
 	cwd: string;
@@ -41,6 +47,7 @@ interface BgJobMessageDetails {
 }
 
 interface BgJob {
+	toolCallId: string;
 	id: number;
 	command: string;
 	cwd: string;
@@ -51,7 +58,6 @@ interface BgJob {
 	errorMessage?: string;
 	output: JobOutputBuffer;
 	abortController: AbortController;
-	killedByUser: boolean;
 }
 
 interface ForegroundRun {
@@ -291,13 +297,6 @@ export default function bgExtension(pi: ExtensionAPI) {
 		if (job.status !== "running") return;
 		job.endedAt = Date.now();
 
-		if (job.killedByUser || shuttingDown) {
-			job.status = "killed";
-			await job.output.close();
-			refreshWidget();
-			return;
-		}
-
 		if (outcome.error !== undefined) {
 			const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
 			if (message.startsWith("timeout:")) {
@@ -327,6 +326,7 @@ export default function bgExtension(pi: ExtensionAPI) {
 		const truncated = truncation.truncated || wasDroppedEarlier;
 
 		const details: BgJobMessageDetails = {
+			toolCallId: job.toolCallId,
 			jobId: job.id,
 			command: job.command,
 			cwd: job.cwd,
@@ -355,14 +355,22 @@ export default function bgExtension(pi: ExtensionAPI) {
 		);
 	};
 
-	const killJob = (job: BgJob): boolean => {
+	const killJob = (job: BgJob, killedBy: BgJobKillSource): boolean => {
 		if (job.status !== "running") return false;
-		job.killedByUser = true;
 		job.status = "killed";
 		job.endedAt = Date.now();
 		job.abortController.abort();
-		void job.output.close();
-		refreshWidget();
+		if (killedBy === "user") {
+			void job.output.close();
+			refreshWidget();
+		}
+		pi.appendEntry(BG_MESSAGE_TYPE, {
+			toolCallId: job.toolCallId,
+			jobId: job.id,
+			status: job.status,
+			killedBy,
+			durationMs: job.endedAt - job.startedAt,
+		});
 		return true;
 	};
 
@@ -416,6 +424,7 @@ export default function bgExtension(pi: ExtensionAPI) {
 							const id = nextJobId++;
 							outputBuffer.promoteToFile(id);
 							const job: BgJob = {
+								toolCallId,
 								id,
 								command: params.command,
 								cwd: resolvedCwd,
@@ -424,7 +433,6 @@ export default function bgExtension(pi: ExtensionAPI) {
 								exitCode: null,
 								output: outputBuffer,
 								abortController: internalAbort,
-								killedByUser: false,
 							};
 							bgJobs.set(id, job);
 							detachedJob = job;
@@ -498,7 +506,8 @@ export default function bgExtension(pi: ExtensionAPI) {
 						"It is still running. Do not poll or re-run it; stop calling tools if you are waiting for it, and you will be notified automatically when it exits.",
 					);
 					const text = lines.join("\n");
-					const details: BashToolDetails = {
+					const details: BackgroundBashToolDetails = {
+						background: { jobId: detachedJob.id, status: "running", startedAt: detachedJob.startedAt },
 						...(logPath ? { fullOutputPath: logPath } : {}),
 						...(logError ? { fullOutputError: logError } : {}),
 					};
@@ -700,7 +709,7 @@ export default function bgExtension(pi: ExtensionAPI) {
 						"Kill job",
 					]);
 					if (action === "Kill job") {
-						if (killJob(job)) ctx.ui.notify(`Killed bg-${job.id}`, "info");
+						if (killJob(job, "user")) ctx.ui.notify(`Killed bg-${job.id}`, "info");
 					} else if (action === "Show recent output") {
 						ctx.ui.notify(formatJobLogPreview(job), "info");
 					}
@@ -751,7 +760,7 @@ export default function bgExtension(pi: ExtensionAPI) {
 				if (target.toLowerCase() === "all") {
 					const killed: number[] = [];
 					for (const job of bgJobs.values()) {
-						if (killJob(job)) killed.push(job.id);
+						if (killJob(job, "user")) killed.push(job.id);
 					}
 					if (killed.length === 0) {
 						ctx.ui.notify("No running background jobs to kill", "info");
@@ -770,7 +779,7 @@ export default function bgExtension(pi: ExtensionAPI) {
 					ctx.ui.notify(`Unknown background job: bg-${id}`, "error");
 					return;
 				}
-				if (!killJob(job)) {
+				if (!killJob(job, "user")) {
 					ctx.ui.notify(`bg-${id} is already ${job.status}`, "info");
 					return;
 				}
@@ -812,11 +821,7 @@ export default function bgExtension(pi: ExtensionAPI) {
 		foregroundRuns.clear();
 		const closures: Promise<void>[] = [];
 		for (const job of bgJobs.values()) {
-			if (job.status === "running") {
-				job.status = "killed";
-				job.endedAt = Date.now();
-				job.abortController.abort();
-			}
+			killJob(job, "session_shutdown");
 			closures.push(job.output.close());
 		}
 		bgJobs.clear();
